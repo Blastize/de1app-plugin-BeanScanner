@@ -31,7 +31,10 @@
 # An API key is required (a ChatGPT or Claude subscription is NOT API access;
 # create a key with pay-as-you-go credit at platform.openai.com or
 # console.anthropic.com). The key can be typed in the settings page or placed
-# in a file next to this manifest (api_key_anthropic.txt / api_key_openai.txt).
+# in a file in the plugin's data folder, the folder the app keeps this
+# plugin's settings.tdb in (api_key_anthropic.txt / api_key_openai.txt; on
+# Android that is this folder). It is stored in plaintext and never logged:
+# log, toast and Diagnostics text is redacted first.
 #
 # Network: HTTPS to api.anthropic.com or api.openai.com only, through a
 # private bsapi:// URL scheme with the app's certificate check (allcerts.pem)
@@ -48,7 +51,7 @@ set plugin_name "BeanScanner"
 namespace eval ::plugins::BeanScanner {
     variable author      "Blastize"
     variable contact     "https://github.com/Blastize/de1app-plugin-BeanScanner"
-    variable version     "0.12.2"
+    variable version     "0.12.3"
     variable name        "Bean Scanner"
     variable description "Photograph a bean bag, an AI vision model reads it, and the details go into DYE's next shot after you confirm. Requires DYE and an API key."
 
@@ -125,7 +128,8 @@ namespace eval ::plugins::BeanScanner {
     variable _settings_return_page ""
     variable dye_ready    0
 
-    # Directory this manifest lives in (used to load the implementation).
+    # Directory this manifest lives in (used to load the implementation;
+    # never for user data such as the key file, see _data_dir).
     variable plugin_dir [file dirname [info script]]
 }
 

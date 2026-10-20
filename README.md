@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.12.2 · a plugin for the Decent DE1app · by Blastize
+Version 0.12.3 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -95,7 +95,9 @@ and spends your money:
    images plus a short reply — still a fraction of a cent — but each photo
    you add makes the request a little larger, and it is billed to you.
 3. **The API key is stored in plaintext on the tablet**, either in a text file
-   in this folder or in the plugin's settings file. A DE1 tablet is usually a
+   in the plugin's data folder or in the plugin's settings file (Tcl has no
+   key store; the app keeps its Visualizer password the same way). The key is
+   never written to the log, a toast or the Diagnostics page. A DE1 tablet is usually a
    shared kitchen or café appliance. Treat the key accordingly, and use a key
    scoped to just this purpose if your provider supports it.
 
@@ -117,14 +119,22 @@ with pay-as-you-go credit at
 
 Two ways to supply it:
 
-1. **A file next to the plugin** (recommended) —
+1. **A file in the plugin's data folder** (recommended): on Android
    `de1plus/plugins/BeanScanner/api_key_anthropic.txt` or
    `api_key_openai.txt`. Far easier than typing 100+ characters on a tablet.
+   The plugin looks in the folder the app keeps the plugin's settings in
+   (`[data_directory]/plugins/BeanScanner` on current app versions,
+   `[homedir]/plugins/BeanScanner` on 1.46.x; on Android both are the same
+   folder as the plugin's code). **Diagnostics** shows the exact path.
 2. **Settings → API key**, and type it in. The entry sits in the top half of
    the screen so the Android keyboard doesn't cover it.
 
 The settings entry wins when both exist. Key files are gitignored and are
-never uploaded anywhere except to the provider you selected.
+never uploaded anywhere except to the provider you selected. Since 0.12.3
+every status, error and Diagnostics text is redacted before it is shown or
+logged: a configured key becomes `<key>`, and anything shaped like an API
+key (including the masked fragment OpenAI echoes back on a wrong key)
+becomes `sk-<redacted>`.
 
 ## Install
 

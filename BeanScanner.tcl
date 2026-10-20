@@ -167,34 +167,81 @@ namespace eval ::plugins::BeanScanner {
         return [string is true -strict $settings($key)]
     }
 
-    # API key: the settings entry wins; otherwise a plain text file next to
-    # the plugin (api_key_anthropic.txt / api_key_openai.txt) so a long key
-    # can be pushed to the tablet instead of typed on the Android keyboard.
-    proc api_key {} {
-        variable plugin_dir
-        set provider [_setting provider anthropic]
-        set k [string trim [_setting api_key_$provider ""]]
-        if {$k ne ""} { return $k }
-        set f [file join $plugin_dir "api_key_$provider.txt"]
-        if {[file exists $f]} {
-            if {[catch {
-                set fd [open $f r]
-                set k [string trim [read $fd]]
-                close $fd
-            } err]} {
-                catch { msg "BeanScanner: ERROR reading $f: $err" }
-                return ""
-            }
+    # Writable user-data root. de1app main (since e14b7d0, 2026-06-23) has
+    # data_directory; older cores (stable v1.46.1, the tablet) have only homedir.
+    # Both return the same folder on Android/macOS today. No catch, never throws.
+    proc _data_root {} {
+        if {[llength [info commands ::data_directory]]} { return [::data_directory] }
+        if {[llength [info commands ::homedir]]}        { return [::homedir] }
+        variable plugin_dir    ;# headless tests only: <root>/plugins/<Name>
+        return [file dirname [file dirname $plugin_dir]]
+    }
+
+    # v0.12.3 (de1app PR #374 review, point 4): the key file is user data, so
+    # it is read from this plugin's data folder -- the folder the core keeps
+    # its settings.tdb in (old core plugins.tcl:9-10 under homedir, upstream
+    # plugins.tcl:12-13 under data_directory) -- never from the code folder
+    # ([info script]). On Android both are the same folder, so an existing
+    # key file is still found. Read-only: never creates the folder.
+    proc _data_dir {} {
+        if {[llength [info commands ::plugin_settings_file]]} {
+            return [file dirname [::plugin_settings_file BeanScanner]]
+        }
+        return [file join [_data_root] plugins BeanScanner]
+    }
+
+    proc _key_file {provider} {
+        return [file join [_data_dir] "api_key_$provider.txt"]
+    }
+
+    # The key file's contents for one provider, "" when there is none. Only
+    # the path is ever logged, never the contents.
+    proc _file_key {provider} {
+        set f [_key_file $provider]
+        if {![file exists $f]} { return "" }
+        if {[catch {
+            set fd [open $f r]
+            set k [string trim [read $fd]]
+            close $fd
+        } err]} {
+            catch { msg "BeanScanner: ERROR reading $f: $err" }
+            return ""
         }
         return $k
     }
 
+    # API key: the settings entry wins; otherwise a plain text file in the
+    # data folder (api_key_anthropic.txt / api_key_openai.txt) so a long key
+    # can be pushed to the tablet instead of typed on the Android keyboard.
+    proc api_key {} {
+        set provider [_setting provider anthropic]
+        set k [string trim [_setting api_key_$provider ""]]
+        if {$k ne ""} { return $k }
+        return [_file_key $provider]
+    }
+
     proc api_key_source {} {
-        variable plugin_dir
         set provider [_setting provider anthropic]
         if {[string trim [_setting api_key_$provider ""]] ne ""} { return "settings" }
-        if {[file exists [file join $plugin_dir "api_key_$provider.txt"]]} { return "file" }
+        if {[file exists [_key_file $provider]]} { return "file" }
         return "missing"
+    }
+
+    # v0.12.3: every text that can reach the log, a toast or Diagnostics
+    # passes through here. Any configured key (typed or in a file, either
+    # provider) becomes <key>; anything shaped like an API key (sk-..., which
+    # also covers the masked fragment OpenAI echoes in a 401) becomes
+    # sk-<redacted>.
+    proc _redact {s} {
+        set map {}
+        foreach p {anthropic openai} {
+            foreach k [list [string trim [_setting api_key_$p ""]] [_file_key $p]] {
+                if {[string length $k] >= 8} { lappend map $k "<key>" }
+            }
+        }
+        if {[llength $map]} { set s [string map $map $s] }
+        regsub -all {\msk-[A-Za-z0-9_*.-]{4,}} $s {sk-<redacted>} s
+        return $s
     }
 
     proc model_id {} {
@@ -1873,7 +1920,7 @@ namespace eval ::plugins::BeanScanner {
         variable scan
         set key [api_key]
         if {$key eq ""} {
-            set_error "No API key. Add one in Settings > API Key, or put it in api_key_[_setting provider anthropic].txt inside the plugin folder."
+            set_error "No API key. Add one in Settings > API Key, or put it in [_key_file [_setting provider anthropic]]."
             return
         }
         # Never fall back to an unchecked connection.
@@ -2045,6 +2092,7 @@ namespace eval ::plugins::BeanScanner {
         catch { set data   [::http::data $token] }
         catch { set herr   [lindex [::http::error $token] 0] }
         catch { ::http::cleanup $token }
+        set herr [_redact $herr]
         set last_http "status=$status code=$code bytes=[string length $data]"
         if {$herr ne ""} { append last_http " error=$herr" }
 
@@ -2084,7 +2132,8 @@ namespace eval ::plugins::BeanScanner {
 
     proc _handle_response {raw} {
         variable last_raw
-        set last_raw $raw
+        # Kept only for Diagnostics, so it is stored redacted.
+        set last_raw [_redact $raw]
         if {[catch { set text [_extract_text $raw] } err]} {
             set_error "Could not read the API response: $err"
             return
@@ -2191,6 +2240,7 @@ namespace eval ::plugins::BeanScanner {
 
     proc set_stage {stage text} {
         variable scan
+        set text [_redact $text]
         set scan(stage) $stage
         set scan(status) $text
         catch { dui item config BeanScanner_capture scan_status -text $text }
@@ -2200,6 +2250,7 @@ namespace eval ::plugins::BeanScanner {
     proc set_error {text} {
         variable scan
         variable last_error
+        set text [_redact $text]
         set last_error $text
         set scan(busy) 0
         set scan(stage) error
@@ -2595,7 +2646,7 @@ namespace eval ::dui::pages::BeanScanner_apikey {
 
         set y [expr {$y + $L(row_pitch)}]
         dui add dtext $page $lx $y -tags key_help \
-            -text [translate "Alternatively, put the key in api_key_anthropic.txt or api_key_openai.txt inside the BeanScanner plugin folder on the tablet -- easier than typing it here. The settings entry wins when both exist."] \
+            -text [translate "Alternatively, put the key in api_key_anthropic.txt or api_key_openai.txt in the plugin's data folder on the tablet (Diagnostics shows the path) -- easier than typing it here. The settings entry wins when both exist."] \
             -font $L(font_caption) -width $L(content_w) -fill $L(fg_muted) \
             -anchor nw -justify left
 
@@ -3031,7 +3082,13 @@ namespace eval ::dui::pages::BeanScanner_diagnostics {
         set lines [list]
         lappend lines "Version: $::plugins::BeanScanner::version"
         lappend lines "Provider: [::plugins::BeanScanner::_setting provider anthropic]   Model: [::plugins::BeanScanner::model_id]"
-        lappend lines "API key: [::plugins::BeanScanner::api_key_source]"
+        # v0.12.3: where the key comes from and the file path, never the key.
+        set kf [::plugins::BeanScanner::_key_file [::plugins::BeanScanner::_setting provider anthropic]]
+        switch -- [::plugins::BeanScanner::api_key_source] {
+            settings { lappend lines "API key: settings entry" }
+            file     { lappend lines "API key: file $kf" }
+            default  { lappend lines "API key: missing (no settings entry, no $kf)" }
+        }
         lappend lines "DYE loaded: [::plugins::BeanScanner::_pick [::plugins::BeanScanner::dye_available] {yes} {NO - enable DYE in Extensions}]"
         lappend lines "Camera preference: [::plugins::BeanScanner::_setting camera_pref front]   Capture: [::plugins::BeanScanner::_setting capture_size 1600x1200]"
         set fl [::plugins::BeanScanner::_setting flash_mode off]
@@ -3070,7 +3127,9 @@ namespace eval ::dui::pages::BeanScanner_diagnostics {
         if {$::plugins::BeanScanner::last_raw ne ""} {
             lappend lines "Last response: [::plugins::BeanScanner::_short $::plugins::BeanScanner::last_raw 400]"
         }
-        catch { dui item config $page diag_text -text [join $lines "\n"] }
+        # v0.12.3: the stored texts are already redacted; the page text is
+        # redacted once more as a whole, so nothing added later can leak.
+        catch { dui item config $page diag_text -text [::plugins::BeanScanner::_redact [join $lines "\n"]] }
     }
 }
 
@@ -3088,7 +3147,7 @@ namespace eval ::dui::pages::BeanScanner_help {
             -width $L(content_w) -fill $L(fg_title) -anchor center -justify center
 
         set body [join {
-            "1. Put your API key in Settings > API key, or push a file named api_key_anthropic.txt (or api_key_openai.txt) into the BeanScanner plugin folder. A ChatGPT Plus or Claude Pro subscription does NOT include API access -- create a key with pay-as-you-go credit instead. One scan costs a fraction of a cent."
+            "1. Put your API key in Settings > API key, or push a file named api_key_anthropic.txt (or api_key_openai.txt) into the plugin's data folder (Diagnostics shows the path). A ChatGPT Plus or Claude Pro subscription does NOT include API access -- create a key with pay-as-you-go credit instead. One scan costs a fraction of a cent."
             ""
             "2. Tap Scan Bean Bag. The screen becomes a camera: the white circle at the bottom left takes a picture. Photograph every side of the bag that has printing on it -- the roast date is often on the back -- then tap Send (bottom right) to have all the photos read together. The trash circle drops the photos and starts over; the X (top left) cancels. Good light and a steady hand matter more than resolution. The sun circle next to the flash sets how the camera judges brightness: yellow (default) = on what the screen shows, white = the camera's own metering of its whole view."
             ""

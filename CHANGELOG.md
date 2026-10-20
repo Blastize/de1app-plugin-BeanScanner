@@ -5,6 +5,26 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.12.3 - 2026-10-21 - API key from the data folder, never logged (John Buckman's review, de1app PR #374) - verify.sh PASS run 1, owner scan owed
+
+Base: v0.12.2 (b792e00). Bugfix, protocol lane (point 4; J6 wording).
+* The api_key_<provider>.txt file is read from `_data_dir` = the folder of `plugin_settings_file
+  BeanScanner` (old core: [homedir]/plugins/BeanScanner; upstream: [data_directory]/plugins/
+  BeanScanner), else `_data_root` (copied verbatim from the shared helper) + plugins/BeanScanner.
+  Never from the code folder ([info script]). On Android both are the same folder: no migration,
+  the tablet's key file is still found. Read-only: no folder is created. Proven offline on an
+  old-core shim and an upstream shim with data_directory != homedir (code-folder key ignored).
+* `_redact` on set_stage, set_error (log, toast, screen, last_error), last_raw, the http error
+  text, and the whole Diagnostics page: configured keys -> <key>, `sk-...` (incl. OpenAI's masked
+  401 echo) -> sk-<redacted>. Diagnostics shows the key source and path, never the key.
+* Help, API key page, "No API key" error, README and plugin.tcl now name the data folder. The key
+  is still stored in plaintext (README says so).
+* Offline: apikey_0.12.3_offline.tcl 38 PASS (v0.12.2 fails it). Tablet: verify.sh PASS run 1;
+  Diagnostics "API key: file /storage/emulated/0/de1plus/plugins/BeanScanner/api_key_anthropic.txt",
+  settings "From file" (the existing key file); no "sk-ant" on any page or in the log.
+* Safety status: no write added or changed (no file, folder or settings write). Reads: the key
+  file location only.
+
 ## v0.12.2 - 2026-10-20 - HTTPS that leaves the app's https alone (John Buckman's review, de1app PR #374) - verify.sh PASS run 1, owner scan owed
 
 Base: v0.12.1 (22dd9a7, the reviewed commit). Security bugfix, protocol lane.

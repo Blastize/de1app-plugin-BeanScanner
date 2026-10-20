@@ -25,6 +25,11 @@
 # ::plugins::DYE::shots::source_next_from, called only from the review page's
 # Accept button.
 #
+# Network: only api.anthropic.com or api.openai.com, through the private URL
+# scheme bsapi:// (see _api_socket): certificate chain checked against the
+# app's allcerts.pem, SNI per connection. The app's https handler and the tls
+# package defaults are never registered, changed or removed.
+#
 
 package require http
 package require tls
@@ -1871,6 +1876,12 @@ namespace eval ::plugins::BeanScanner {
             set_error "No API key. Add one in Settings > API Key, or put it in api_key_[_setting provider anthropic].txt inside the plugin folder."
             return
         }
+        # Never fall back to an unchecked connection.
+        set ca [_ca_file]
+        if {$ca eq "" || ![file readable $ca]} {
+            set_error "The app's certificate list (allcerts.pem) was not found, so nothing was sent."
+            return
+        }
         set b64s [list]
         set total 0
         foreach jpeg_bytes $jpeg_list {
@@ -1886,18 +1897,16 @@ namespace eval ::plugins::BeanScanner {
         set_stage sending "Sending [_plural $n photo] ([_fmt_bytes $total]) to $model..."
 
         if {$provider eq "openai"} {
-            set host "api.openai.com"
-            set url  "https://api.openai.com/v1/chat/completions"
+            set url  "bsapi://api.openai.com/v1/chat/completions"
             set headers [list Authorization "Bearer $key"]
             set body [_openai_body $model $b64s]
         } else {
-            set host "api.anthropic.com"
-            set url  "https://api.anthropic.com/v1/messages"
+            set url  "bsapi://api.anthropic.com/v1/messages"
             set headers [list x-api-key $key anthropic-version "2023-06-01"]
             set body [_anthropic_body $model $b64s]
         }
 
-        if {[catch { _post_json $host $url $headers $body } err]} {
+        if {[catch { _post_json $url $headers $body } err]} {
             set_error "Request failed: $err"
         }
     }
@@ -1926,15 +1935,87 @@ namespace eval ::plugins::BeanScanner {
         return "{\"model\":[_jstr $model],\"messages\":\[{\"role\":\"user\",\"content\":\[{\"type\":\"text\",\"text\":$prompt}$imgs\]}\]}"
     }
 
+    # ------------------------------------------------------------------
+    #  HTTPS transport (v0.12.2, John Buckman's review of de1app PR #374)
+    #
+    #  The API hosts need SNI, which the app's own https registration
+    #  (main.tcl: ::tls::socket -require true -cafile [homedir]/allcerts.pem)
+    #  does not send. Rather than replace that registration or set tls::init
+    #  defaults (both global), requests go through a private URL scheme,
+    #  bsapi://, that only this plugin uses. Its socket command opens a plain
+    #  socket and stacks TLS on it with the app's own verification options
+    #  plus -servername for that one connection. This plugin never registers,
+    #  re-registers or unregisters https and never calls tls::init.
+    # ------------------------------------------------------------------
+
+    # The app's certificate list. It is a shipped file, so it lives under
+    # the code root, exactly where main.tcl reads it.
+    proc _ca_file {} {
+        if {[llength [info commands ::homedir]]} {
+            return [file join [::homedir] allcerts.pem]
+        }
+        return ""
+    }
+
+    # Socket command of the bsapi scheme. http::geturl calls it as
+    # `_api_socket -async ?-myaddr addr? host port` (http.tcl, geturl:
+    # `eval $defcmd $sockopts $targetAddr`). Same socket + tls::import
+    # pattern as the core-bundled mqtt plugin (plugins/mqtt/plugin.tcl,
+    # create_socket). tls::import never reads tls::init defaults, so another
+    # plugin's tls::init cannot change these options. tls 1.6.9 checks the
+    # certificate chain, not the host name. Do not use -autoservername: in
+    # AndroWish's tls 1.6.9 that branch of tls::socket drops every option.
+    proc _api_socket {args} {
+        variable api_hosts
+        set host [lindex $args end-1]
+        if {$host ni $api_hosts} {
+            return -code error "Bean Scanner only connects to [join $api_hosts { or }], not '$host'"
+        }
+        set ca [_ca_file]
+        if {$ca eq "" || ![file readable $ca]} {
+            return -code error "certificate list not found: '$ca'"
+        }
+        set chan [::socket {*}$args]
+        if {[catch {::tls::import $chan -require 1 -cafile $ca -servername $host} err]} {
+            if {$chan in [chan names]} { close $chan }
+            return -code error $err
+        }
+        return $chan
+    }
+
+    # The app's https handler as http::register stored it ({port command}),
+    # or "" when none is registered. Read-only; `info exists` never throws,
+    # also when visualizer_upload has just unregistered https.
+    proc _https_handler {} {
+        if {[info exists ::http::urlTypes(https)]} { return $::http::urlTypes(https) }
+        return ""
+    }
+
+    # For Diagnostics. Other code (visualizer_upload, log_upload,
+    # print_the_shot) re-registers https on its own, so "replaced" does not
+    # by itself mean anything is wrong; the per-request check below is the
+    # one that speaks for this plugin.
+    proc _https_state {} {
+        set h [_https_handler]
+        if {$h eq ""} { return "absent" }
+        if {[llength [info commands ::homedir]]} {
+            set core [list 443 [list ::tls::socket -require true -cafile "[::homedir]/allcerts.pem"]]
+            if {$h eq $core} { return "present, as main.tcl registers it" }
+        }
+        return "present, re-registered since startup by other code"
+    }
+
     # Asynchronous POST: -command keeps the Tk event loop alive so the tablet
     # UI does not freeze (and Android does not flag the app as unresponsive)
     # while a multi-megabyte upload is in flight.
-    proc _post_json {host url headers body} {
+    proc _post_json {url headers body} {
         variable scan
         variable last_http
+        variable https_before
         set last_http ""
-        ::http::register https 443 [list ::tls::socket -servername $host]
-        catch { ::tls::init -tls1 0 -ssl2 0 -ssl3 0 -tls1.1 0 -tls1.2 1 -servername $host }
+        # Idempotent; touches only urlTypes(bsapi).
+        ::http::register bsapi 443 ::plugins::BeanScanner::_api_socket
+        set https_before [_https_handler]
         set tmo [_setting_int request_timeout_ms 90000]
         set scan(busy) 1
         set scan(token) [::http::geturl $url \
@@ -1949,24 +2030,39 @@ namespace eval ::plugins::BeanScanner {
     proc _on_http_done {token} {
         variable scan
         variable last_http
+        variable https_before
+        variable https_check
         set scan(busy) 0
         set scan(token) ""
         set status ""
         set code 0
         set data ""
+        set herr ""
+        # Everything is read before cleanup: afterwards the token is gone and
+        # a certificate failure would look like a plain network error.
         catch { set status [::http::status $token] }
         catch { set code   [::http::ncode $token] }
         catch { set data   [::http::data $token] }
+        catch { set herr   [lindex [::http::error $token] 0] }
         catch { ::http::cleanup $token }
-        catch { ::http::unregister https }
         set last_http "status=$status code=$code bytes=[string length $data]"
+        if {$herr ne ""} { append last_http " error=$herr" }
+
+        # Did the app's https handler stay as it was while this request ran?
+        if {[_https_handler] eq $https_before} { set same yes } else { set same no }
+        set https_check $same
+        catch { msg "BeanScanner: app https handler unchanged by this request: $same ([_https_state])" }
 
         if {$status eq "timeout"} {
             set_error "The request timed out. Increase the timeout or lower the capture size."
             return
         }
         if {$status ne "ok"} {
-            set_error "HTTP $status. Check the tablet's network connection."
+            if {$herr ne ""} {
+                set_error "Could not reach the API: $herr"
+            } else {
+                set_error "HTTP $status. Check the tablet's network connection."
+            }
             return
         }
         if {$code < 200 || $code >= 300} {
@@ -2962,6 +3058,11 @@ namespace eval ::dui::pages::BeanScanner_diagnostics {
             lappend lines "Last capture: [::plugins::BeanScanner::_fmt_bytes $cam(last_bytes)]"
         }
         lappend lines ""
+        set ca [::plugins::BeanScanner::_ca_file]
+        set caok [::plugins::BeanScanner::_pick [expr {$ca ne {} && [file readable $ca]}] {found} {MISSING - scans are refused}]
+        lappend lines "TLS: tls [package provide tls], http [package provide http]   Certificate list: $caok ($ca)"
+        set hc $::plugins::BeanScanner::https_check
+        lappend lines "App https handler: [::plugins::BeanScanner::_https_state]   Unchanged by the last request: [::plugins::BeanScanner::_pick [expr {$hc eq {}}] {no request yet} $hc]"
         set lh $::plugins::BeanScanner::last_http
         set le $::plugins::BeanScanner::last_error
         lappend lines "Last HTTP: [::plugins::BeanScanner::_pick [expr {$lh eq {}}] {none} $lh]"

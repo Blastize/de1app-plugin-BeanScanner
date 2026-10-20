@@ -33,6 +33,11 @@
 # console.anthropic.com). The key can be typed in the settings page or placed
 # in a file next to this manifest (api_key_anthropic.txt / api_key_openai.txt).
 #
+# Network: HTTPS to api.anthropic.com or api.openai.com only, through a
+# private bsapi:// URL scheme with the app's certificate check (allcerts.pem)
+# and per-connection SNI. The app's https handler and tls defaults are never
+# registered, changed or removed.
+#
 # Install path:  de1plus/plugins/BeanScanner/
 #
 
@@ -43,7 +48,7 @@ set plugin_name "BeanScanner"
 namespace eval ::plugins::BeanScanner {
     variable author      "Blastize"
     variable contact     "https://github.com/Blastize/de1app-plugin-BeanScanner"
-    variable version     "0.12.1"
+    variable version     "0.12.2"
     variable name        "Bean Scanner"
     variable description "Photograph a bean bag, an AI vision model reads it, and the details go into DYE's next shot after you confirm. Requires DYE and an API key."
 
@@ -114,6 +119,9 @@ namespace eval ::plugins::BeanScanner {
     variable last_error   ""
     variable last_raw     ""
     variable last_http    ""
+    variable https_before ""         ;# app https handler when the last request started
+    variable https_check  ""         ;# yes/no: unchanged by the last request
+    variable api_hosts    {api.anthropic.com api.openai.com}  ;# all bsapi:// may reach
     variable _settings_return_page ""
     variable dye_ready    0
 

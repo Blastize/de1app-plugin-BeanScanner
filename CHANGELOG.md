@@ -5,6 +5,26 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.12.2 - 2026-10-20 - HTTPS that leaves the app's https alone (John Buckman's review, de1app PR #374) - verify.sh PASS run 1, owner scan owed
+
+Base: v0.12.1 (22dd9a7, the reviewed commit). Security bugfix, protocol lane.
+* Removed: `::http::register https` with only -servername (dropped the app's -require/-cafile
+  while a scan ran), the global `::tls::init ... -servername` (changed TLS options and SNI for every
+  later tls::socket in the app) and `::http::unregister https` after each request.
+* Added: private scheme `bsapi://api.anthropic.com/...` / `bsapi://api.openai.com/...` via
+  `::http::register bsapi 443 _api_socket`. `_api_socket` opens a plain socket, then
+  `::tls::import -require 1 -cafile [homedir]/allcerts.pem -servername <host>`: main.tcl's own check
+  plus SNI (both hosts require it). Same socket + tls::import pattern as the bundled mqtt plugin
+  (create_socket). Only those two hosts; no allcerts.pem = nothing sent. tls 1.6.9 checks the chain,
+  not the host name. Not -autoservername: AndroWish tls 1.6.9 drops every option on that path.
+* ::http::error is read before cleanup (TLS failures are named). A per-request check logs whether the
+  app's https handler changed during the request; Diagnostics shows it, tls/http versions, the bundle.
+* Offline: https_0.12.2_offline.tcl 150 PASS (http 2.9.1, 2.9.8 AndroWish, 2.9.9); v0.12.1 fails it.
+  Tablet: verify.sh PASS run 1 (2026-10-21); Diagnostics reads tls 1.6.9, http 2.9.8 (the AndroWish
+  http.tcl the harness ran), allcerts.pem found, app https handler as main.tcl registers it.
+* Safety status: no write behaviour changed, no new write. Network: same two hosts, now certificate-
+  checked; the app's https registration and tls defaults are never touched.
+
 ## v0.12.1 - 2026-10-12 - model names fit one line - TABLET-VERIFIED (verify.sh PASS run 1)
 
 Base: v0.12.0 (verify PASS run 1; its screenshot showed "Claude Opus 5.5" wrapping to two

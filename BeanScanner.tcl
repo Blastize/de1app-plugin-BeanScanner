@@ -2167,6 +2167,8 @@ namespace eval ::plugins::BeanScanner {
     # plugin's tls::init cannot change these options. tls 1.6.9 checks the
     # certificate chain, not the host name. Do not use -autoservername: in
     # AndroWish's tls 1.6.9 that branch of tls::socket drops every option.
+    # v0.13.1: TLS 1.2 or newer only (the floor v0.12.1 set globally through
+    # tls::init, now for these connections alone), and -command _tls_cb.
     proc _api_socket {args} {
         variable api_hosts
         set host [lindex $args end-1]
@@ -2178,11 +2180,39 @@ namespace eval ::plugins::BeanScanner {
             return -code error "certificate list not found: '$ca'"
         }
         set chan [::socket {*}$args]
-        if {[catch {::tls::import $chan -require 1 -cafile $ca -servername $host} err]} {
-            if {$chan in [chan names]} { close $chan }
+        if {[catch {::tls::import $chan -require 1 -cafile $ca -servername $host \
+                -ssl2 0 -ssl3 0 -tls1 0 -tls1.1 0 \
+                -command ::plugins::BeanScanner::_tls_cb} err]} {
+            # Keep the import error even if closing fails too.
+            if {$chan in [chan names]} { catch {close $chan} }
             return -code error $err
         }
         return $chan
+    }
+
+    # v0.13.1: tls -command callback, the core-bundled mqtt plugin's
+    # tls_callback pattern. "verify" returns tls's own verdict unchanged
+    # ($status), so the chain check is exactly the one -require 1 makes.
+    # "error" hands the TLS reason to http::registerError, the hook http 2.9
+    # has for TclTLS (http.tcl, Connected: "https handshake errors come
+    # here"), so ::http::error names it instead of "failed to use socket".
+    # Without a callback tls raises it as a background error, which the
+    # app's bgerror passes on to Tk's modal error dialog (logging.tcl
+    # _logging_bgerror). "info" (handshake progress) is ignored.
+    proc _tls_cb {option args} {
+        switch -- $option {
+            verify {
+                lassign $args chan depth cert status err
+                return $status
+            }
+            error {
+                lassign $args chan msg
+                if {[llength [info commands ::http::registerError]]} {
+                    ::http::registerError $chan $msg
+                }
+            }
+        }
+        return
     }
 
     # The app's https handler as http::register stored it ({port command}),

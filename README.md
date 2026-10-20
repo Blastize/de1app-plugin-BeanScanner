@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.13.0 · a plugin for the Decent DE1app · by Blastize
+Version 0.13.1 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -246,7 +246,9 @@ Only DYE's next-shot definition, through DYE's own
   `api.openai.com`, over its own private URL scheme (`bsapi://`). Each
   connection checks the server's certificate chain against the app's own
   certificate list (`allcerts.pem`, the same check the app uses for its
-  https) and names the host it wants (SNI). Since 0.12.2 the plugin never
+  https), names the host it wants (SNI) and accepts TLS 1.2 or newer only.
+  When the secure connection fails, the error names the reason (for
+  example "certificate verify failed"). Since 0.12.2 the plugin never
   registers, changes or removes the app's https handler and never changes
   the tls package's defaults, so other plugins' https requests are not
   affected. If the certificate list is missing, nothing is sent.

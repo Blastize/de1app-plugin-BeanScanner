@@ -5,6 +5,22 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.4 - 2026-10-21 - key-file read, Send needs the photo attached (review of 0.13.2-0.13.3) - verify.sh PASS run 1, owner checks owed
+
+Base: v0.13.3 (94c59fc). Bugfix, protocol lane; the three low items of a fourth review.
+* `_file_key` opens only a readable plain file and reads through `_read_binary`, so a failed
+  read no longer leaves its channel open (it runs on every Settings show, Diagnostics refresh and
+  `_redact`). A directory in the key file's place is "File empty", with no ERROR line.
+* The import page reads the photo back from its image item (`dui item cget`) before anything
+  else: if it isn't attached, the page says it can't be shown and Send stays disabled.
+  `_import_enable` and `_import_send` require import(shown).
+* Key-shaped pattern: `sk-`, up to three short prefix segments, then a 20+ character run without
+  a hyphen. Real keys and OpenAI's masked echo still go (also after "%3A" or a letter);
+  hyphenated words such as "Whisk-and-Kettle-Roasters" stay.
+* Offline: key/redaction 50, import 56, transport 174 PASS; 0.13.3 fails the new cases.
+  Tablet: verify.sh PASS run 1 (2026-10-21 02:08; empty camera folder, so the read-back on the
+  device is the owner's check). Safety status: no write added or changed.
+
 ## v0.13.3 - 2026-10-21 - Send only after the photo is on screen (review of 0.13.0-0.13.1) - verify.sh PASS run 1, owner checks owed
 
 Base: v0.13.2 (b1939a2). Bugfix, protocol lane; two reviewers, confirmed offline.

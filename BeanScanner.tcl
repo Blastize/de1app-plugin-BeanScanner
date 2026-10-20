@@ -196,15 +196,13 @@ namespace eval ::plugins::BeanScanner {
     }
 
     # The key file's contents for one provider, "" when there is none. Only
-    # the path is ever logged, never the contents.
+    # the path is ever logged, never the contents. v0.13.4: only a readable
+    # plain file is opened, and the channel is closed on a failed read
+    # (_read_binary); this runs on every Settings, Diagnostics and _redact.
     proc _file_key {provider} {
         set f [_key_file $provider]
-        if {![file exists $f]} { return "" }
-        if {[catch {
-            set fd [open $f r]
-            set k [string trim [read $fd]]
-            close $fd
-        } err]} {
+        if {![file isfile $f] || ![file readable $f]} { return "" }
+        if {[catch { set k [string trim [_read_binary $f]] } err]} {
             catch { msg "BeanScanner: ERROR reading $f: $err" }
             return ""
         }
@@ -241,7 +239,11 @@ namespace eval ::plugins::BeanScanner {
     # (v0.13.2: no word boundary, so "%3Ask-..." or "Xsk-..." is caught too;
     # 12+ keeps words like "task-1234" or "risk-free" intact). That covers
     # the masked fragment OpenAI echoes in a 401. Anthropic and OpenAI keys
-    # all start with "sk-".
+    # all start with "sk-". v0.13.4: after "sk-" and up to three short
+    # prefix segments ("ant-api03-", "proj-"), a run of 20+ key characters
+    # without a hyphen is required -- every real key and OpenAI's masked
+    # echo has one, while hyphenated words ("Whisk-and-Kettle-Roasters")
+    # do not. Then the rest of the key, hyphens included.
     proc _redact {s} {
         set map {}
         foreach p {anthropic openai} {
@@ -250,7 +252,7 @@ namespace eval ::plugins::BeanScanner {
             }
         }
         if {[llength $map]} { set s [string map $map $s] }
-        regsub -all {sk-[A-Za-z0-9_*.-]{12,}} $s {sk-<redacted>} s
+        regsub -all {sk-(?:[A-Za-z0-9]+-){0,3}[A-Za-z0-9_*]{20,}[A-Za-z0-9_*.-]*} $s {sk-<redacted>} s
         return $s
     }
 
@@ -1925,7 +1927,7 @@ namespace eval ::plugins::BeanScanner {
     proc _import_clear {} {
         variable import
         incr import(gen)
-        foreach {k v} {dir {} path {} mtime 0 size 0 bytes {} ready 0} { set import($k) $v }
+        foreach {k v} {dir {} path {} mtime 0 size 0 bytes {} ready 0 shown 0} { set import($k) $v }
         catch { dui item config BeanScanner_import bsc_import_photo -image {} }
         if {$import(photo) ne "" && $import(photo) in [image names]} { image delete $import(photo) }
         set import(photo) ""
@@ -2020,9 +2022,20 @@ namespace eval ::plugins::BeanScanner {
             return
         }
         image delete $full
+        catch { dui item config $page bsc_import_photo -image $disp }
+        # v0.13.4: Send needs the photo actually on the page's image item,
+        # read back, not just a config call that went through.
+        set on_item ""
+        catch { set on_item [dui item cget $page bsc_import_photo -image] }
+        if {$on_item ne $disp} {
+            image delete $disp
+            _import_fail $page [translate "This photo can't be shown, so it can't be sent from here. Take it again with the camera app, or use Scan Bean Bag."]
+            catch { msg "BeanScanner: import preview not attached to the page" }
+            return
+        }
+        set import(shown) 1
         set import(bytes) $bytes
         set import(photo) $disp
-        catch { dui item config $page bsc_import_photo -image $disp }
         _import_line $page bsc_import_note ""
         catch { msg "BeanScanner: import preview ${iw}x${ih} shown at 1/$n, [expr {[clock milliseconds] - $t0}] ms" }
         # Paint the photo now, and enable Send only a moment later: taps made
@@ -2036,6 +2049,7 @@ namespace eval ::plugins::BeanScanner {
     proc _import_enable {gen} {
         variable import
         if {$gen != $import(gen) || ![_page_is_current BeanScanner_import] || $import(bytes) eq ""} { return }
+        if {!$import(shown)} { return }
         set import(ready) 1
         catch { dui item enable_or_disable 1 BeanScanner_import bsc_send_photo* -initial 1 }
     }
@@ -2049,7 +2063,7 @@ namespace eval ::plugins::BeanScanner {
             set_stage sending [translate "Already working -- please wait."]
             return
         }
-        if {!$import(ready) || $import(bytes) eq ""} {
+        if {!$import(ready) || !$import(shown) || $import(bytes) eq ""} {
             catch { msg "BeanScanner: import Send ignored, no photo shown yet" }
             return
         }

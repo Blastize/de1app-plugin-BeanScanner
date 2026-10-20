@@ -51,7 +51,7 @@ set plugin_name "BeanScanner"
 namespace eval ::plugins::BeanScanner {
     variable author      "Blastize"
     variable contact     "https://github.com/Blastize/de1app-plugin-BeanScanner"
-    variable version     "0.12.3"
+    variable version     "0.13.0"
     variable name        "Bean Scanner"
     variable description "Photograph a bean bag, an AI vision model reads it, and the details go into DYE's next shot after you confirm. Requires DYE and an API key."
 
@@ -118,6 +118,11 @@ namespace eval ::plugins::BeanScanner {
         origin {}  process {}  varietal {}  notes {}
         have_result 0
     }
+
+    # Use Latest Photo preview (v0.13.0): the file shown on the import page
+    # and its bytes, runtime only; gen invalidates a queued fill on leave.
+    variable import
+    array set import {dir {} path {} mtime 0 size 0 bytes {} photo {} gen 0}
 
     variable last_error   ""
     variable last_raw     ""

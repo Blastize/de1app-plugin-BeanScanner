@@ -305,6 +305,33 @@ namespace eval ::plugins::BeanScanner {
         return "$n $many"
     }
 
+    # v0.13.0: F21 dates, copied verbatim from GrindAdvisor 3.23.0 (the
+    # shared spec) for the import page's "Taken" line.
+    # F21 (shared): dates follow Lumen's clock settings when Lumen is the skin, else the
+    # core's enable_ampm; day first unless Lumen says mdy. Text is picked with if, never expr ?:.
+    proc _clock_24h {} {
+        if {[llength [info commands ::lumen::time_format]]} {
+            if {[::lumen::time_format] == 12} { return 0 }
+            return 1
+        }
+        if {[info exists ::settings(enable_ampm)] && $::settings(enable_ampm) == 1} { return 0 }
+        return 1
+    }
+    proc _clock_mdy {} {
+        if {[llength [info commands ::lumen::date_format]] && [::lumen::date_format] eq "mdy"} { return 1 }
+        return 0
+    }
+    # Same day/time strings as Lumen's own taskbar (zero-padded day and 12 h hour), so a
+    # plugin date and Lumen read identically: "Fri 02 Oct 21:29", "Fri Oct 02 09:29 PM".
+    # " 2025" is added when the date is not in the current year.
+    proc _fmt_when {ts} {
+        if {![string is wide -strict $ts] || $ts <= 0} { return {} }
+        if {[_clock_mdy]} { set f {%a %b %d} } else { set f {%a %d %b} }
+        if {[clock format $ts -format %Y] ne [clock format [clock seconds] -format %Y]} { append f { %Y} }
+        if {[_clock_24h]} { append f { %H:%M} } else { append f { %I:%M %p} }
+        return [clock format $ts -format $f]
+    }
+
     proc _apply_palette {} {
         variable L
         variable settings
@@ -429,7 +456,7 @@ namespace eval ::plugins::BeanScanner {
         variable L
         # BeanScanner_capture is absent on purpose (v0.8.0): it is a
         # camera screen with fixed dark chrome in both themes.
-        foreach p {BeanScanner_settings BeanScanner_apikey
+        foreach p {BeanScanner_settings BeanScanner_apikey BeanScanner_import
                    BeanScanner_review BeanScanner_diagnostics BeanScanner_help} {
             catch { dui item config $p page_bg -fill $L(page_bg) -outline $L(page_bg) }
             catch { dui item config $p page_title -fill $L(fg_title) }
@@ -460,6 +487,13 @@ namespace eval ::plugins::BeanScanner {
         catch { dui item config BeanScanner_review notes_value -fill $L(fg_body) }
         catch { dui item config BeanScanner_diagnostics diag_text -fill $L(fg_body) }
         catch { dui item config BeanScanner_help help_text -fill $L(fg_body) }
+        # v0.13.0: Use Latest Photo preview page.
+        catch { dui item config BeanScanner_import bsc_import_frame -fill $L(sec_fill) -outline $L(sec_outline) }
+        foreach t {bsc_import_file bsc_import_taken bsc_import_size bsc_import_folder} {
+            catch { dui item config BeanScanner_import $t -fill $L(fg_body) }
+        }
+        catch { dui item config BeanScanner_import bsc_import_note -fill $L(fg_muted) }
+        catch { dui item config BeanScanner_import import_status -fill $L(fg_muted) }
         # Buttons: shape + label, both theme-dependent here. v0.11.0 (F10):
         # by role (Scan Bean Bag and Accept are primary), through the same
         # painter the press restore uses.
@@ -469,6 +503,7 @@ namespace eval ::plugins::BeanScanner {
                                   camera_btn capsize_btn page_done page_diag
                                   page_help btn_theme}
             BeanScanner_apikey {page_done page_clear}
+            BeanScanner_import {bsc_send_photo page_done}
             BeanScanner_review {accept_btn rescan_btn page_done}
             BeanScanner_diagnostics {page_done probe_btn}
             BeanScanner_help {page_done}
@@ -506,6 +541,7 @@ namespace eval ::plugins::BeanScanner {
     array set btn_roles {
         BeanScanner_settings,scan_bean_bag primary
         BeanScanner_review,accept_btn      primary
+        BeanScanner_import,bsc_send_photo  primary
         BeanScanner_capture,page_done      cam
         BeanScanner_capture,flash_btn      cam
         BeanScanner_capture,bsc_meter_btn  cam
@@ -716,6 +752,15 @@ namespace eval ::plugins::BeanScanner {
         set L(bar_y0) [expr {int(round(716 * $scale))}]
         set L(bar_y1) [expr {int(round(776 * $scale))}]
 
+        # v0.13.0: Use Latest Photo preview page -- the photo in a box on the
+        # left, one text line per fact in the column on the right.
+        set L(imp_box_x0) $L(left_x)
+        set L(imp_box_y0) $L(list_top)
+        set L(imp_box_x1) [expr {$L(left_x) + int(round($L(content_w) * 0.56))}]
+        set L(imp_box_y1) [expr {$L(bar_y0) - $L(lg)}]
+        set L(imp_col_x)  [expr {$L(imp_box_x1) + $L(xl)}]
+        set L(imp_col_w)  [expr {$L(right_x) - $L(imp_col_x)}]
+
         # Fonts: physical pixels (negative Tk size = pixels), 16px floor.
         set L(font_title) Helv_20_bold
         set L(font_section) Helv_18_bold
@@ -846,7 +891,8 @@ namespace eval ::plugins::BeanScanner {
         apply_defaults
         _init_layout
         foreach p {BeanScanner_settings BeanScanner_apikey BeanScanner_capture \
-                   BeanScanner_review BeanScanner_diagnostics BeanScanner_help} {
+                   BeanScanner_import BeanScanner_review BeanScanner_diagnostics \
+                   BeanScanner_help} {
             dui page add $p -namespace true -theme default -type fpdialog
         }
         return BeanScanner_settings
@@ -1799,20 +1845,27 @@ namespace eval ::plugins::BeanScanner {
         send_images $photos
     }
 
-    # Fallback path: take the photo with the tablet's own camera app, then
-    # use the newest JPEG in the import folder. Deterministic, and it works
-    # even if the app has no CAMERA permission.
-    proc import_latest {} {
+    # ------------------------------------------------------------------
+    #  Use Latest Photo (v0.13.0, John Buckman's review of de1app PR #374,
+    #  point 5). Fallback path: take the photo with the tablet's own camera
+    #  app, then use the newest JPEG in the import folder; it works even if
+    #  the app has no CAMERA permission. The photo is shown on the
+    #  BeanScanner_import page first and is uploaded only when Send is
+    #  tapped there, and the bytes sent are exactly the bytes shown.
+    # ------------------------------------------------------------------
+
+    # Finds the newest JPEG in the import folder. Read-only, never sends.
+    # Returns a dict: ok 1 with dir, path, mtime and size, or ok 0 with a
+    # message (and the file facts when a file was found but is too big).
+    proc _newest_import {} {
         set dir [_setting import_dir /sdcard/DCIM/Camera]
         if {![file isdirectory $dir]} {
-            set_error "Import folder not found: $dir"
-            return
+            return [dict create ok 0 dir $dir msg "Import folder not found: $dir"]
         }
         set files [list]
-        catch { set files [glob -nocomplain -directory $dir *.jpg *.JPG *.jpeg *.JPEG] }
+        catch { set files [lsort -unique [glob -nocomplain -directory $dir *.jpg *.JPG *.jpeg *.JPEG]] }
         if {[llength $files] == 0} {
-            set_error "No JPEG files in $dir"
-            return
+            return [dict create ok 0 dir $dir msg "No JPEG files in $dir"]
         }
         set newest ""
         set newest_t 0
@@ -1822,27 +1875,129 @@ namespace eval ::plugins::BeanScanner {
             if {$t > $newest_t} { set newest_t $t; set newest $f }
         }
         if {$newest eq ""} {
-            set_error "Could not determine the newest photo in $dir"
-            return
+            return [dict create ok 0 dir $dir msg "Could not determine the newest photo in $dir"]
         }
-        set limit [_setting_int max_image_bytes 4000000]
         set sz 0
         catch { set sz [file size $newest] }
+        set r [dict create ok 1 dir $dir path $newest mtime $newest_t size $sz msg ""]
+        set limit [_setting_int max_image_bytes 4000000]
         if {$sz > $limit} {
-            set_error "[file tail $newest] is [_fmt_bytes $sz], over the [_fmt_bytes $limit] limit."
+            dict set r ok 0
+            dict set r msg "[file tail $newest] is [_fmt_bytes $sz], over the [_fmt_bytes $limit] limit, so it cannot be sent."
+        }
+        return $r
+    }
+
+    proc _read_binary {path} {
+        set fd [open $path rb]
+        fconfigure $fd -translation binary
+        set data [read $fd]
+        close $fd
+        return $data
+    }
+
+    # Full-size decode. A proc of its own so the offline test can stand in
+    # for tkimg (the core loads img::jpeg, main.tcl:4). -fast is a bare
+    # flag in tkimg's jpeg reader (jpegReadOptions in AndroWish's jpeg.c
+    # take no value: "jpeg -fast 1" fails on the "1").
+    proc _decode_jpeg {bytes} {
+        return [image create photo -data $bytes -format {jpeg -fast}]
+    }
+
+    # Drops the page's photo and bytes. Bumping gen makes any fill still
+    # queued for an earlier visit a no-op (stale show-hook trap).
+    proc _import_clear {} {
+        variable import
+        incr import(gen)
+        foreach {k v} {dir {} path {} mtime 0 size 0 bytes {}} { set import($k) $v }
+        catch { dui item config BeanScanner_import bsc_import_photo -image {} }
+        if {$import(photo) ne "" && $import(photo) in [image names]} { image delete $import(photo) }
+        set import(photo) ""
+    }
+
+    proc _import_line {page tag text} {
+        catch { dui item config $page $tag -text $text }
+    }
+
+    # Load hook body: cheap work only (a glob and a stat) before the page
+    # appears; the read and the decode follow in _import_fill, once the
+    # page and its "Loading" note are on screen.
+    proc _import_prepare {page} {
+        variable import
+        _import_clear
+        set r [_newest_import]
+        set import(dir) [dict get $r dir]
+        foreach k {path mtime size} {
+            if {[dict exists $r $k]} { set import($k) [dict get $r $k] }
+        }
+        set when ""
+        if {$import(mtime) > 0} { set when [_fmt_when $import(mtime)] }
+        _import_line $page bsc_import_file   "File: [_pick [expr {$import(path) eq {}}] {none} [file tail $import(path)]]"
+        _import_line $page bsc_import_taken  "Taken: [_pick [expr {$when eq {}}] {unknown} $when]"
+        _import_line $page bsc_import_size   "Size: [_pick [expr {$import(path) eq {}}] {-} [_fmt_bytes $import(size)]]"
+        _import_line $page bsc_import_folder "Folder: $import(dir)"
+        catch { dui item enable_or_disable 0 $page bsc_send_photo* -initial 1 }
+        if {![dict get $r ok]} {
+            _import_line $page bsc_import_note [dict get $r msg]
+            _import_line $page import_status [translate "Nothing can be sent."]
             return
         }
-        if {[catch {
-            set fd [open $newest rb]
-            fconfigure $fd -translation binary
-            set data [read $fd]
-            close $fd
-        } err]} {
-            set_error "Could not read $newest: $err"
+        _import_line $page bsc_import_note [translate "Loading the preview..."]
+        _import_line $page import_status [translate "Check that this is the bag, then tap Send."]
+        after 50 [list ::plugins::BeanScanner::_import_fill $import(gen)]
+    }
+
+    proc _import_fill {gen} {
+        variable import
+        variable L
+        set page BeanScanner_import
+        if {$gen != $import(gen) || ![_page_is_current $page]} { return }
+        # Paint the page and its "Loading" note before the slow decode.
+        update idletasks
+        if {$gen != $import(gen) || ![_page_is_current $page]} { return }
+        if {[catch { set bytes [_read_binary $import(path)] } err]} {
+            _import_line $page bsc_import_note "Could not read [file tail $import(path)]: $err"
+            _import_line $page import_status [translate "Nothing can be sent."]
             return
         }
-        set_stage sending "Using [file tail $newest]..."
-        send_image $data
+        set import(bytes) $bytes
+        set t0 [clock milliseconds]
+        if {[catch { set full [_decode_jpeg $bytes] } err]} {
+            _import_line $page bsc_import_note [translate "Preview unavailable. Send uploads the file named on the right."]
+            catch { msg "BeanScanner: import preview failed: $err" }
+        } else {
+            set iw [image width $full]
+            set ih [image height $full]
+            # Fit the box at the photo's own physical pixels: integer
+            # subsample only (Tk scales no other way).
+            set bw [expr {($L(imp_box_x1) - $L(imp_box_x0) - 2 * $L(md)) / $L(vpx_x)}]
+            set bh [expr {($L(imp_box_y1) - $L(imp_box_y0) - 2 * $L(md)) / $L(vpx_y)}]
+            set n [expr {max(1, int(ceil(max($iw / $bw, $ih / $bh))))}]
+            set disp [image create photo]
+            $disp copy $full -subsample $n $n
+            image delete $full
+            set import(photo) $disp
+            catch { dui item config $page bsc_import_photo -image $disp }
+            _import_line $page bsc_import_note ""
+            catch { msg "BeanScanner: import preview ${iw}x${ih} shown at 1/$n, [expr {[clock milliseconds] - $t0}] ms" }
+        }
+        catch { dui item enable_or_disable 1 $page bsc_send_photo* -initial 1 }
+    }
+
+    # Send on the import page: exactly the bytes behind the preview.
+    proc _import_send {} {
+        variable import
+        variable scan
+        if {$scan(busy)} {
+            set_stage sending [translate "Already working -- please wait."]
+            return
+        }
+        if {$import(bytes) eq ""} {
+            set_error "The photo is not loaded yet."
+            return
+        }
+        clear_result
+        send_image $import(bytes)
     }
 
     proc _fmt_bytes {n} {
@@ -2244,6 +2399,7 @@ namespace eval ::plugins::BeanScanner {
         set scan(stage) $stage
         set scan(status) $text
         catch { dui item config BeanScanner_capture scan_status -text $text }
+        catch { dui item config BeanScanner_import import_status -text $text }
         catch { msg "BeanScanner: $stage - $text" }
     }
 
@@ -2256,6 +2412,7 @@ namespace eval ::plugins::BeanScanner {
         set scan(stage) error
         set scan(status) $text
         catch { dui item config BeanScanner_capture scan_status -text $text }
+        catch { dui item config BeanScanner_import import_status -text $text }
         catch { msg -ERROR "BeanScanner: $text" }
         catch { borg toast "Bean Scanner: $text" 1 }
     }
@@ -3032,6 +3189,88 @@ namespace eval ::dui::pages::BeanScanner_review {
     }
 }
 
+# v0.13.0 (de1app PR #374 review, point 5): Use Latest Photo shows the photo,
+# its file name, time and size before anything is uploaded. Send uploads
+# exactly the bytes behind the preview; Cancel uploads nothing.
+namespace eval ::dui::pages::BeanScanner_import {
+
+    proc setup {} {
+        set page [namespace tail [namespace current]]
+        upvar #0 ::plugins::BeanScanner::L L
+        ::plugins::BeanScanner::_page_bg $page
+        set lx $L(left_x)
+        set rx $L(right_x)
+        set cx $L(center_x)
+
+        dui add dtext $page $cx $L(header_title_y) -tags page_title \
+            -text [translate "Send this photo?"] -font $L(font_title) \
+            -width $L(content_w) -fill $L(fg_title) -anchor center -justify center
+        dui add dtext $page $cx $L(header_subtitle_y) -tags subtitle \
+            -text [translate "This is the newest photo in the import folder. Nothing is uploaded until you tap Send."] \
+            -font $L(font_caption) -width $L(content_w) -fill $L(fg_muted) \
+            -anchor center -justify center
+
+        # Photo box (left). The note sits in the box while the photo loads,
+        # or says why there is no preview.
+        set x0 $L(imp_box_x0)
+        set y0 $L(imp_box_y0)
+        set x1 $L(imp_box_x1)
+        set y1 $L(imp_box_y1)
+        ::plugins::BeanScanner::rounded_rect $page $x0 $y0 $x1 $y1 $L(sec_radius) \
+            -fill $L(sec_fill) -outline $L(sec_outline) -width 2 -tags bsc_import_frame
+        set bcx [expr {($x0 + $x1) / 2}]
+        set bcy [expr {($y0 + $y1) / 2}]
+        dui add canvas_item image $page $bcx $bcy -tags bsc_import_photo -anchor center
+        dui add dtext $page $bcx $bcy -tags bsc_import_note -text "" \
+            -font $L(font_body) -width [expr {$x1 - $x0 - 2 * $L(lg)}] \
+            -fill $L(fg_muted) -anchor center -justify center
+
+        # Facts (right), one text item per line.
+        set y $L(imp_box_y0)
+        foreach tag {bsc_import_file bsc_import_taken bsc_import_size bsc_import_folder} {
+            dui add dtext $page $L(imp_col_x) [expr {$y + $L(btn_h) / 2}] -tags $tag -text "" \
+                -font $L(font_body) -width $L(imp_col_w) -fill $L(fg_body) \
+                -anchor w -justify left
+            set y [expr {$y + $L(row_pitch)}]
+        }
+        dui add dtext $page $L(imp_col_x) [expr {$y + $L(md)}] -tags import_status -text "" \
+            -font $L(font_caption) -width $L(imp_col_w) -fill $L(fg_muted) \
+            -anchor nw -justify left
+
+        dui add dbutton $page $lx $L(bar_y0) [expr {$lx + $L(btn_w_std)}] $L(bar_y1) \
+            -tags bsc_send_photo -label [translate "Send"] \
+            -command [list ::plugins::BeanScanner::_tap $page bsc_send_photo ::plugins::BeanScanner::_import_send] \
+            -label_font $L(font_button) -style bsc_btn_primary
+        dui add dbutton $page [expr {$rx - $L(btn_w_std)}] $L(bar_y0) $rx $L(bar_y1) \
+            -tags page_done -label [translate "Cancel"] \
+            -command [list ::plugins::BeanScanner::_tap $page page_done ::plugins::BeanScanner::_exit_subpage] \
+            -label_font $L(font_button) -style bsc_btn
+    }
+
+    # File facts and the "Loading" note before the page appears; the photo
+    # itself is read and decoded after it is on screen (_import_fill).
+    proc load {page_to_hide page_to_show args} {
+        return [::plugins::BeanScanner::_page_load "import page" $page_to_show {
+            ::plugins::BeanScanner::_import_prepare $page_to_show
+        }]
+    }
+
+    # A return that skipped load (e.g. a dialog closing over this page)
+    # finds the state cleared by hide; prepare again then.
+    proc show {page_to_hide page_to_show} {
+        if {![::plugins::BeanScanner::_page_is_current $page_to_show]} { return }
+        if {$::plugins::BeanScanner::import(dir) eq ""} {
+            ::plugins::BeanScanner::_import_prepare $page_to_show
+        }
+    }
+
+    # Leaving the page drops the photo and its bytes (mode switches reset
+    # state); a fill still queued for this visit becomes a no-op.
+    proc hide {page_to_hide page_to_show} {
+        ::plugins::BeanScanner::_import_clear
+    }
+}
+
 namespace eval ::dui::pages::BeanScanner_diagnostics {
 
     proc setup {} {
@@ -3159,7 +3398,7 @@ namespace eval ::dui::pages::BeanScanner_help {
             ""
             "A scan describes one bag, so a blank field is CLEARED rather than left holding the previous bag's value -- otherwise a bag with no roaster printed on it would inherit the last roaster and your shot history would record a bag that never existed. The review page marks every field that is about to be cleared. If you would rather keep whatever is already there and only fill in the blanks, turn Overwrite existing off."
             ""
-            "4. If the camera will not start, open Diagnostics and tap Probe Camera. If it reports that android.permission.CAMERA is not declared in the app manifest, this build of the app cannot use the camera directly: take the photo with the tablet's own camera app instead, then use Use Latest Photo."
+            "4. If the camera will not start, open Diagnostics and tap Probe Camera. If it reports that android.permission.CAMERA is not declared in the app manifest, this build of the app cannot use the camera directly: take the photo with the tablet's own camera app instead, then tap Use Latest Photo: it shows the photo before anything is sent."
             ""
             "Nothing is written until you press Accept, and the only thing written is DYE's next-shot description. Your shot database and history files are never touched."
         } "\n"]
@@ -3174,10 +3413,9 @@ namespace eval ::dui::pages::BeanScanner_help {
     }
 }
 
-# Entry point used by the settings page's "Use Latest Photo" button: shows the
-# capture page for status feedback, but takes the image from the import folder
-# instead of the camera.
+# Entry point used by the settings page's "Use Latest Photo" button. v0.13.0:
+# opens the import page, which shows the newest photo in the import folder;
+# nothing is uploaded until Send is tapped there.
 proc ::plugins::BeanScanner::start_import {} {
-    clear_result
-    import_latest
+    open_page BeanScanner_import
 }

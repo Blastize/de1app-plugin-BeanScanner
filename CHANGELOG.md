@@ -5,6 +5,26 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.0 - 2026-10-21 - Use Latest Photo shows the photo before sending (John Buckman's review, de1app PR #374) - verify.sh PASS run 1, owner checks owed
+
+Base: v0.12.3 (5e755bc). Feature (new page), protocol lane (point 5).
+* Use Latest Photo no longer uploads straight away. It opens BeanScanner_import ("Send this
+  photo?"): the newest JPEG in the import folder, with File / Taken / Size / Folder lines and a
+  status line. Send (green) uploads exactly the bytes behind the preview; Cancel uploads nothing.
+* `_newest_import` replaces import_latest and never sends. Load shows the file facts and a
+  "Loading" note; the read and decode follow once the page is on screen (integer subsample into
+  a small photo, the full decode deleted at once). A fill queued for an earlier visit is a no-op
+  (generation counter + `_page_is_current`); hide drops the bytes and the photo.
+* Send refuses while a scan is in flight ("Already working"), so a double tap can't bill twice.
+  No preview possible: "Preview unavailable", still an explicit Send. Missing folder or no JPEG:
+  the reason in the box, Send disabled. Help step 4 and README updated.
+* Decode uses `-format {jpeg -fast}`: in AndroWish's tkimg -fast is a bare flag (a value fails).
+* Offline: import_0.13.0_offline.tcl 48 PASS (v0.12.3 fails it). Tablet: verify.sh PASS run 1;
+  the tablet's /sdcard/DCIM/Camera holds no JPEG, so the run showed the "No JPEG files" state with
+  Send disabled; a real photo's decode and Send are proven offline only (owner check).
+* Safety status: no write added or changed. Upload happens only after an explicit Send on a page
+  that shows the photo.
+
 ## v0.12.3 - 2026-10-21 - API key from the data folder, never logged (John Buckman's review, de1app PR #374) - verify.sh PASS run 1, owner scan owed
 
 Base: v0.12.2 (b792e00). Bugfix, protocol lane (point 4; J6 wording).

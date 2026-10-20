@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.12.3 · a plugin for the Decent DE1app · by Blastize
+Version 0.13.0 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -9,7 +9,7 @@ Version 0.12.3 · a plugin for the Decent DE1app · by Blastize
 
 ![The settings page: scan buttons, AI provider and model, camera and capture size](docs/settings-page.png)
 
-**Settings.** Scan, reuse the latest photo or reopen the last result. Choose Claude or GPT and the model (Change cycles Claude Opus 5.5, Sonnet 5.5 and Haiku 4.5), set your API key, pick the camera and capture size. Light and dark palette; every caption, label and value in both meets WCAG AA contrast. New in 0.11.0: text at its full design size, every button darkens the moment your finger lands, and the main action on a page (Scan Bean Bag, Accept) is green.
+**Settings.** Scan, reuse the latest photo (shown first, sent only when you tap Send) or reopen the last result. Choose Claude or GPT and the model (Change cycles Claude Opus 5.5, Sonnet 5.5 and Haiku 4.5), set your API key, pick the camera and capture size. Light and dark palette; every caption, label and value in both meets WCAG AA contrast. New in 0.11.0: text at its full design size, every button darkens the moment your finger lands, and the main action on a page (Scan Bean Bag, Accept) is green.
 
 ## Recommended: the Lumen skin
 
@@ -201,7 +201,10 @@ build can't drive the camera directly. Use the fallback instead:
 
 * Take the photo with the tablet's own camera app.
 * Back in Bean Scanner, tap **Use Latest Photo** — it picks the newest JPEG
-  from the import folder (default `/sdcard/DCIM/Camera`).
+  from the import folder (default `/sdcard/DCIM/Camera`) and shows it, with
+  its file name, time and size. Nothing is uploaded until you tap **Send**
+  there, and what is sent is exactly the photo shown; **Cancel** sends
+  nothing. If the newest photo isn't the bag, take the bag photo again first.
 
 ## For skin authors
 
@@ -236,7 +239,8 @@ Only DYE's next-shot definition, through DYE's own
 * The camera is released whenever the capture page goes away, including when
   a flush, rinse or steam screen interrupts it.
 * The photos are sent only to the provider you selected, and only when you
-  press Send (or Use Latest Photo). The plugin holds them in memory just
+  press Send: on the camera page, or on the Use Latest Photo page, which
+  shows the photo first (since 0.13.0). The plugin holds them in memory just
   until the scan succeeds and never writes them to disk.
 * Network: Bean Scanner connects only to `api.anthropic.com` or
   `api.openai.com`, over its own private URL scheme (`bsapi://`). Each

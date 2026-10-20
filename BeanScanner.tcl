@@ -197,16 +197,40 @@ namespace eval ::plugins::BeanScanner {
 
     # The key file's contents for one provider, "" when there is none. Only
     # the path is ever logged, never the contents. v0.13.4: only a readable
-    # plain file is opened, and the channel is closed on a failed read
-    # (_read_binary); this runs on every Settings, Diagnostics and _redact.
+    # plain file is opened, and the channel is closed on a failed read; this
+    # runs on every Settings, Diagnostics and _redact. v0.13.5: read as UTF-8
+    # TEXT again (0.13.4's raw-byte read kept a Notepad BOM or a no-break
+    # space inside the key, so authentication failed).
     proc _file_key {provider} {
         set f [_key_file $provider]
         if {![file isfile $f] || ![file readable $f]} { return "" }
-        if {[catch { set k [string trim [_read_binary $f]] } err]} {
+        if {[catch { set k [_trim_key [_read_utf8 $f]] } err]} {
             catch { msg "BeanScanner: ERROR reading $f: $err" }
             return ""
         }
         return $k
+    }
+
+    proc _read_utf8 {path} {
+        set fd [open $path r]
+        if {[catch {
+            fconfigure $fd -encoding utf-8
+            set data [read $fd]
+        } err opts]} {
+            catch {close $fd}
+            return -options $opts $err
+        }
+        close $fd
+        return $data
+    }
+
+    # Whitespace, NUL, NEL, no-break space, zero-width space and a BOM at
+    # either end. Spelled out rather than left to string trim's default set,
+    # which differs between Tcl 8.6 patch levels (the tablet runs 8.6.10).
+    proc _trim_key {s} {
+        set chars " \t\n\r\v\f"
+        foreach cp {0x00 0x85 0xA0 0x200B 0xFEFF} { append chars [format %c $cp] }
+        return [string trim $s $chars]
     }
 
     # API key: the settings entry wins; otherwise a plain text file in the
@@ -239,11 +263,11 @@ namespace eval ::plugins::BeanScanner {
     # (v0.13.2: no word boundary, so "%3Ask-..." or "Xsk-..." is caught too;
     # 12+ keeps words like "task-1234" or "risk-free" intact). That covers
     # the masked fragment OpenAI echoes in a 401. Anthropic and OpenAI keys
-    # all start with "sk-". v0.13.4: after "sk-" and up to three short
-    # prefix segments ("ant-api03-", "proj-"), a run of 20+ key characters
-    # without a hyphen is required -- every real key and OpenAI's masked
-    # echo has one, while hyphenated words ("Whisk-and-Kettle-Roasters")
-    # do not. Then the rest of the key, hyphens included.
+    # all start with "sk-". v0.13.5: back to this broad pattern after
+    # 0.13.4's narrower one missed real keys (their base64url bodies mix
+    # '-' and '_'). It may also blank a hyphenated word such as a roaster
+    # "Whisk-and-Kettle-Roasters" -> "Whisk-<redacted>"; that is the
+    # accepted trade-off -- never narrow it at the cost of missing a key.
     proc _redact {s} {
         set map {}
         foreach p {anthropic openai} {
@@ -252,7 +276,7 @@ namespace eval ::plugins::BeanScanner {
             }
         }
         if {[llength $map]} { set s [string map $map $s] }
-        regsub -all {sk-(?:[A-Za-z0-9]+-){0,3}[A-Za-z0-9_*]{20,}[A-Za-z0-9_*.-]*} $s {sk-<redacted>} s
+        regsub -all {sk-[A-Za-z0-9_*.-]{12,}} $s {sk-<redacted>} s
         return $s
     }
 

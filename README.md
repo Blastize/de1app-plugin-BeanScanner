@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.13.4 · a plugin for the Decent DE1app · by Blastize
+Version 0.13.5 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -136,10 +136,12 @@ the plugin's status line, its error messages (log, toast and screen), the
 stored API reply and the Diagnostics page are redacted before they are shown
 or logged, and since 0.13.2 the redaction runs before any text is shortened:
 a configured key becomes `<key>`, and anything shaped like an API key
-(`sk-` followed by a run of 20 or more key characters, which includes the
-masked fragment OpenAI echoes back on a wrong key; hyphenated words such as a
-roaster's name are left alone) becomes `sk-<redacted>`. An empty or unreadable
-key file shows as "File empty" in Settings.
+(`sk-` plus 12 or more key characters, which includes the masked fragment
+OpenAI echoes back on a wrong key) becomes `sk-<redacted>`. That can also
+blank a hyphenated word, such as a roaster called "Whisk-and-Kettle", in an
+error message: better too much than a missed key. A key file saved with a
+BOM (Windows Notepad) or with stray spaces around the key works; an empty or
+unreadable one shows as "File empty" in Settings.
 
 ## Install
 

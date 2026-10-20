@@ -5,18 +5,35 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.5 - 2026-10-21 - two 0.13.4 regressions undone (review of 0.13.4) - verify.sh PASS run 1, owner checks owed
+
+Base: v0.13.4 (24732dd). Bugfix, protocol lane; two reviewers, both reproduced offline.
+* Key file: 0.13.4 read it as raw bytes, so a UTF-8 BOM (Windows Notepad) or a no-break space
+  around the key stayed in it and authentication failed. It is read as UTF-8 text again
+  (`_read_utf8`, still closing its channel on a failed read, still isfile/readable first) and
+  `_trim_key` strips whitespace, NUL, NEL, no-break space, zero-width space and a BOM at both
+  ends, spelled out instead of relying on string trim's default set (it varies across 8.6).
+* Key-shaped pattern back to `sk-[A-Za-z0-9_*.-]{12,}`: 0.13.4's narrower one missed real-shaped
+  Anthropic/OpenAI project keys whose bodies mix '-' and '_'. A hyphenated word such as
+  "Whisk-and-Kettle-Roasters" may be blanked again; that is the accepted trade-off.
+* Offline: key/redaction 57 PASS (0.13.4 fails all 8 new cases), import 56, transport 174.
+  Tablet: verify.sh PASS run 1 (2026-10-21 02:35; Settings still "From file" with the tablet's
+  key file). Safety status: no write added or changed.
+
 ## v0.13.4 - 2026-10-21 - key-file read, Send needs the photo attached (review of 0.13.2-0.13.3) - verify.sh PASS run 1, owner checks owed
 
 Base: v0.13.3 (94c59fc). Bugfix, protocol lane; the three low items of a fourth review.
 * `_file_key` opens only a readable plain file and reads through `_read_binary`, so a failed
   read no longer leaves its channel open (it runs on every Settings show, Diagnostics refresh and
   `_redact`). A directory in the key file's place is "File empty", with no ERROR line.
+  (Raw-byte read withdrawn in 0.13.5: it kept a BOM / no-break space inside the key.)
 * The import page reads the photo back from its image item (`dui item cget`) before anything
   else: if it isn't attached, the page says it can't be shown and Send stays disabled.
   `_import_enable` and `_import_send` require import(shown).
 * Key-shaped pattern: `sk-`, up to three short prefix segments, then a 20+ character run without
   a hyphen. Real keys and OpenAI's masked echo still go (also after "%3A" or a letter);
-  hyphenated words such as "Whisk-and-Kettle-Roasters" stay.
+  hyphenated words such as "Whisk-and-Kettle-Roasters" stay. (Withdrawn in 0.13.5: it missed
+  real-shaped keys whose bodies mix '-' and '_'.)
 * Offline: key/redaction 50, import 56, transport 174 PASS; 0.13.3 fails the new cases.
   Tablet: verify.sh PASS run 1 (2026-10-21 02:08; empty camera folder, so the read-back on the
   device is the owner's check). Safety status: no write added or changed.

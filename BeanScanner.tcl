@@ -503,7 +503,7 @@ namespace eval ::plugins::BeanScanner {
             catch { dui item config BeanScanner_import $t -fill $L(fg_body) }
         }
         catch { dui item config BeanScanner_import bsc_import_note -fill $L(fg_muted) }
-        catch { dui item config BeanScanner_import import_status -fill $L(fg_muted) }
+        catch { dui item config BeanScanner_import bsc_import_status -fill $L(fg_muted) }
         # Buttons: shape + label, both theme-dependent here. v0.11.0 (F10):
         # by role (Scan Bean Bag and Accept are primary), through the same
         # painter the press restore uses.
@@ -513,7 +513,7 @@ namespace eval ::plugins::BeanScanner {
                                   camera_btn capsize_btn page_done page_diag
                                   page_help btn_theme}
             BeanScanner_apikey {page_done page_clear}
-            BeanScanner_import {bsc_send_photo page_done}
+            BeanScanner_import {bsc_send_photo bsc_import_cancel}
             BeanScanner_review {accept_btn rescan_btn page_done}
             BeanScanner_diagnostics {page_done probe_btn}
             BeanScanner_help {page_done}
@@ -1898,10 +1898,16 @@ namespace eval ::plugins::BeanScanner {
         return $r
     }
 
+    # v0.13.3: the channel is closed on a failed read too.
     proc _read_binary {path} {
         set fd [open $path rb]
-        fconfigure $fd -translation binary
-        set data [read $fd]
+        if {[catch {
+            fconfigure $fd -translation binary
+            set data [read $fd]
+        } err opts]} {
+            catch {close $fd}
+            return -options $opts $err
+        }
         close $fd
         return $data
     }
@@ -1919,7 +1925,7 @@ namespace eval ::plugins::BeanScanner {
     proc _import_clear {} {
         variable import
         incr import(gen)
-        foreach {k v} {dir {} path {} mtime 0 size 0 bytes {}} { set import($k) $v }
+        foreach {k v} {dir {} path {} mtime 0 size 0 bytes {} ready 0} { set import($k) $v }
         catch { dui item config BeanScanner_import bsc_import_photo -image {} }
         if {$import(photo) ne "" && $import(photo) in [image names]} { image delete $import(photo) }
         set import(photo) ""
@@ -1949,12 +1955,20 @@ namespace eval ::plugins::BeanScanner {
         catch { dui item enable_or_disable 0 $page bsc_send_photo* -initial 1 }
         if {![dict get $r ok]} {
             _import_line $page bsc_import_note [dict get $r msg]
-            _import_line $page import_status [translate "Nothing can be sent."]
+            _import_line $page bsc_import_status [translate "Nothing can be sent."]
             return
         }
         _import_line $page bsc_import_note [translate "Loading the preview..."]
-        _import_line $page import_status [translate "Check that this is the bag, then tap Send."]
+        _import_line $page bsc_import_status [translate "Check that this is the bag, then tap Send."]
         after 50 [list ::plugins::BeanScanner::_import_fill $import(gen)]
+    }
+
+    # v0.13.3 (review of 0.13.0): Send stays disabled unless the photo was
+    # shown. A photo that cannot be read, has changed since the page described
+    # it, or cannot be decoded is never sendable from here.
+    proc _import_fail {page note} {
+        _import_line $page bsc_import_note $note
+        _import_line $page bsc_import_status [translate "Nothing can be sent."]
     }
 
     proc _import_fill {gen} {
@@ -1966,16 +1980,27 @@ namespace eval ::plugins::BeanScanner {
         update idletasks
         if {$gen != $import(gen) || ![_page_is_current $page]} { return }
         if {[catch { set bytes [_read_binary $import(path)] } err]} {
-            _import_line $page bsc_import_note "Could not read [file tail $import(path)]: $err"
-            _import_line $page import_status [translate "Nothing can be sent."]
+            _import_fail $page "Could not read [file tail $import(path)]: $err"
             return
         }
-        set import(bytes) $bytes
+        # The bytes must still be the file the page describes (name, time
+        # and size were taken in load) and within the size limit.
+        set mt 0
+        catch { set mt [file mtime $import(path)] }
+        if {[string length $bytes] != $import(size) || $mt != $import(mtime)} {
+            _import_fail $page [translate "The photo changed while it was loading. Go back and tap Use Latest Photo again."]
+            return
+        }
+        set limit [_setting_int max_image_bytes 4000000]
+        if {[string length $bytes] > $limit} {
+            _import_fail $page "[file tail $import(path)] is over the [_fmt_bytes $limit] limit, so it cannot be sent."
+            return
+        }
         set t0 [clock milliseconds]
-        if {[catch { set full [_decode_jpeg $bytes] } err]} {
-            _import_line $page bsc_import_note [translate "Preview unavailable. Send uploads the file named on the right."]
-            catch { msg "BeanScanner: import preview failed: $err" }
-        } else {
+        set full ""
+        set disp ""
+        if {[catch {
+            set full [_decode_jpeg $bytes]
             set iw [image width $full]
             set ih [image height $full]
             # Fit the box at the photo's own physical pixels: integer
@@ -1985,16 +2010,38 @@ namespace eval ::plugins::BeanScanner {
             set n [expr {max(1, int(ceil(max($iw / $bw, $ih / $bh))))}]
             set disp [image create photo]
             $disp copy $full -subsample $n $n
-            image delete $full
-            set import(photo) $disp
-            catch { dui item config $page bsc_import_photo -image $disp }
-            _import_line $page bsc_import_note ""
-            catch { msg "BeanScanner: import preview ${iw}x${ih} shown at 1/$n, [expr {[clock milliseconds] - $t0}] ms" }
+        } err]} {
+            # Free whatever was made; nothing escapes this timer callback.
+            foreach img [list $full $disp] {
+                if {$img ne "" && $img in [image names]} { image delete $img }
+            }
+            _import_fail $page [translate "This photo can't be shown, so it can't be sent from here. Take it again with the camera app, or use Scan Bean Bag."]
+            catch { msg "BeanScanner: import preview failed: $err" }
+            return
         }
-        catch { dui item enable_or_disable 1 $page bsc_send_photo* -initial 1 }
+        image delete $full
+        set import(bytes) $bytes
+        set import(photo) $disp
+        catch { dui item config $page bsc_import_photo -image $disp }
+        _import_line $page bsc_import_note ""
+        catch { msg "BeanScanner: import preview ${iw}x${ih} shown at 1/$n, [expr {[clock milliseconds] - $t0}] ms" }
+        # Paint the photo now, and enable Send only a moment later: taps made
+        # during the decode are already queued, and Tk delivers them as soon
+        # as this callback returns. They must land on a disabled Send, not
+        # upload a photo that was never on screen.
+        update idletasks
+        after 300 [list ::plugins::BeanScanner::_import_enable $gen]
     }
 
-    # Send on the import page: exactly the bytes behind the preview.
+    proc _import_enable {gen} {
+        variable import
+        if {$gen != $import(gen) || ![_page_is_current BeanScanner_import] || $import(bytes) eq ""} { return }
+        set import(ready) 1
+        catch { dui item enable_or_disable 1 BeanScanner_import bsc_send_photo* -initial 1 }
+    }
+
+    # Send on the import page: exactly the bytes behind the preview, and only
+    # once that preview has been on screen (import(ready)).
     proc _import_send {} {
         variable import
         variable scan
@@ -2002,8 +2049,8 @@ namespace eval ::plugins::BeanScanner {
             set_stage sending [translate "Already working -- please wait."]
             return
         }
-        if {$import(bytes) eq ""} {
-            set_error "The photo is not loaded yet."
+        if {!$import(ready) || $import(bytes) eq ""} {
+            catch { msg "BeanScanner: import Send ignored, no photo shown yet" }
             return
         }
         clear_result
@@ -2286,6 +2333,12 @@ namespace eval ::plugins::BeanScanner {
         catch { set code   [::http::ncode $token] }
         catch { set data   [::http::data $token] }
         catch { set herr   [lindex [::http::error $token] 0] }
+        # v0.13.3: drop any TLS reason _tls_cb registered for this socket
+        # that http did not consume (only Connected reads it); the entry
+        # would otherwise stay in http's table for the session.
+        if {[llength [info commands ::http::registerError]] && [info exists ${token}(sock)]} {
+            ::http::registerError [set ${token}(sock)] {}
+        }
         catch { ::http::cleanup $token }
         set herr [_redact $herr]
         set last_http "status=$status code=$code bytes=[string length $data]"
@@ -2442,7 +2495,7 @@ namespace eval ::plugins::BeanScanner {
         set scan(stage) $stage
         set scan(status) $text
         catch { dui item config BeanScanner_capture scan_status -text $text }
-        catch { dui item config BeanScanner_import import_status -text $text }
+        catch { dui item config BeanScanner_import bsc_import_status -text $text }
         catch { msg "BeanScanner: $stage - $text" }
     }
 
@@ -2455,7 +2508,7 @@ namespace eval ::plugins::BeanScanner {
         set scan(stage) error
         set scan(status) $text
         catch { dui item config BeanScanner_capture scan_status -text $text }
-        catch { dui item config BeanScanner_import import_status -text $text }
+        catch { dui item config BeanScanner_import bsc_import_status -text $text }
         catch { msg -ERROR "BeanScanner: $text" }
         catch { borg toast "Bean Scanner: $text" 1 }
     }
@@ -3277,7 +3330,7 @@ namespace eval ::dui::pages::BeanScanner_import {
                 -anchor w -justify left
             set y [expr {$y + $L(row_pitch)}]
         }
-        dui add dtext $page $L(imp_col_x) [expr {$y + $L(md)}] -tags import_status -text "" \
+        dui add dtext $page $L(imp_col_x) [expr {$y + $L(md)}] -tags bsc_import_status -text "" \
             -font $L(font_caption) -width $L(imp_col_w) -fill $L(fg_muted) \
             -anchor nw -justify left
 
@@ -3285,9 +3338,12 @@ namespace eval ::dui::pages::BeanScanner_import {
             -tags bsc_send_photo -label [translate "Send"] \
             -command [list ::plugins::BeanScanner::_tap $page bsc_send_photo ::plugins::BeanScanner::_import_send] \
             -label_font $L(font_button) -style bsc_btn_primary
+        # v0.13.3: bsc_ prefix for this page's own tags (canvas tags are
+        # global across plugins; page_title/subtitle keep the shared names
+        # the retheme walk uses on every BeanScanner page).
         dui add dbutton $page [expr {$rx - $L(btn_w_std)}] $L(bar_y0) $rx $L(bar_y1) \
-            -tags page_done -label [translate "Cancel"] \
-            -command [list ::plugins::BeanScanner::_tap $page page_done ::plugins::BeanScanner::_exit_subpage] \
+            -tags bsc_import_cancel -label [translate "Cancel"] \
+            -command [list ::plugins::BeanScanner::_tap $page bsc_import_cancel ::plugins::BeanScanner::_exit_subpage] \
             -label_font $L(font_button) -style bsc_btn
     }
 

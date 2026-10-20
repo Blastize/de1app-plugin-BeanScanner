@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.13.2 · a plugin for the Decent DE1app · by Blastize
+Version 0.13.3 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -208,7 +208,9 @@ build can't drive the camera directly. Use the fallback instead:
   from the import folder (default `/sdcard/DCIM/Camera`) and shows it, with
   its file name, time and size. Nothing is uploaded until you tap **Send**
   there, and what is sent is exactly the photo shown; **Cancel** sends
-  nothing. If the newest photo isn't the bag, take the bag photo again first.
+  nothing. **Send** only becomes active once the photo is on screen, and a
+  photo that can't be shown can't be sent from this page. If the newest
+  photo isn't the bag, take the bag photo again first.
 
 ## For skin authors
 

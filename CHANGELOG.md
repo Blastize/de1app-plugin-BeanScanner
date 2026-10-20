@@ -5,6 +5,24 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.3 - 2026-10-21 - Send only after the photo is on screen (review of 0.13.0-0.13.1) - verify.sh PASS run 1, owner checks owed
+
+Base: v0.13.2 (b1939a2). Bugfix, protocol lane; two reviewers, confirmed offline.
+* The import page enabled Send in the same timer callback that read and decoded the photo, so a
+  tap made during the decode (Send still looked disabled) was delivered to the now-enabled button
+  before the photo was painted: an upload of a photo nobody saw. Now the fill paints the photo,
+  `after 300` enables Send (gen + page guarded), and `_import_send` also requires import(ready).
+* No preview, no Send: a photo that can't be decoded, has changed since load (size or mtime) or is
+  over the limit is never sendable from this page (0.13.0 still offered Send without a preview).
+* A failing scale/copy frees the full-size photo and raises nothing out of the timer callback;
+  `_read_binary` closes its channel on a failed read.
+* `_on_http_done` clears any TLS reason `_tls_cb` registered that http did not consume.
+* Tags: `bsc_import_status`, `bsc_import_cancel` (bsc_ prefix). Not done: hiding Use Latest Photo
+  when the import folder is missing (iOS); the page says "Import folder not found" with Send off.
+* Offline: import test 54 PASS, transport 174 PASS; 0.13.2 fails both (incl. the queued tap).
+  Tablet: verify.sh PASS run 1 (2026-10-21 01:32; empty camera folder, Send disabled as before).
+  Safety status: no write added or changed.
+
 ## v0.13.2 - 2026-10-21 - redaction order and pattern, empty key file (review of 0.12.3) - verify.sh PASS run 1, owner checks owed
 
 Base: v0.13.1 (737dd23). Bugfix, protocol lane; an independent review of the 0.12.3 key handling.
@@ -49,7 +67,8 @@ Base: v0.12.3 (5e755bc). Feature (new page), protocol lane (point 5).
   a small photo, the full decode deleted at once). A fill queued for an earlier visit is a no-op
   (generation counter + `_page_is_current`); hide drops the bytes and the photo.
 * Send refuses while a scan is in flight ("Already working"), so a double tap can't bill twice.
-  No preview possible: "Preview unavailable", still an explicit Send. Missing folder or no JPEG:
+  No preview possible: "Preview unavailable", still an explicit Send (withdrawn in 0.13.3: no
+  preview, no Send; 0.13.3 also fixes a tap during the decode reaching Send). Missing folder or no JPEG:
   the reason in the box, Send disabled. Help step 4 and README updated.
 * Decode uses `-format {jpeg -fast}`: in AndroWish's tkimg -fast is a bare flag (a value fails).
 * Offline: import_0.13.0_offline.tcl 48 PASS (v0.12.3 fails it). Tablet: verify.sh PASS run 1;

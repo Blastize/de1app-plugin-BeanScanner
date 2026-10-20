@@ -5,6 +5,22 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.2 - 2026-10-21 - redaction order and pattern, empty key file (review of 0.12.3) - verify.sh PASS run 1, owner checks owed
+
+Base: v0.13.1 (737dd23). Bugfix, protocol lane; an independent review of the 0.12.3 key handling.
+* `_short` now redacts BEFORE it truncates. "API returned HTTP <code>: <body>" cut the body at
+  300 characters first, so a configured key split at that boundary no longer matched the exact
+  map and a fragment could survive.
+* The key-shaped pattern is `sk-` + 12 or more key characters anywhere: no word boundary any
+  more ("%3Ask-..." slipped past `\msk-`), and 12+ keeps "task-1234"/"risk-free" intact.
+* An empty or unreadable key file reads "File empty" in Settings and "missing (<path> is empty
+  or unreadable)" in Diagnostics; it used to read "From file".
+* Wording: the key file is "resolved from the data root, not from [info script]" (on Android the
+  data folder IS the code folder); redaction claims narrowed to what the code covers.
+* Offline: apikey_0.12.3_offline.tcl extended (boundary cut, %3A prefix, empty file); 0.13.1
+  fails it. Tablet: verify.sh PASS run 1 (2026-10-21 01:04).
+* Safety status: no write added or changed.
+
 ## v0.13.1 - 2026-10-21 - TLS failures named, TLS 1.2 floor back (review of 0.12.2) - verify.sh PASS run 1, owner checks owed
 
 Base: v0.13.0 (364562c). Bugfix, protocol lane; an independent review of the 0.12.2 transport.
@@ -48,8 +64,9 @@ Base: v0.12.2 (b792e00). Bugfix, protocol lane (point 4; J6 wording).
 * The api_key_<provider>.txt file is read from `_data_dir` = the folder of `plugin_settings_file
   BeanScanner` (old core: [homedir]/plugins/BeanScanner; upstream: [data_directory]/plugins/
   BeanScanner), else `_data_root` (copied verbatim from the shared helper) + plugins/BeanScanner.
-  Never from the code folder ([info script]). On Android both are the same folder: no migration,
-  the tablet's key file is still found. Read-only: no folder is created. Proven offline on an
+  Resolved from the data root, not from [info script]. On Android both give the plugin's own
+  folder (the data folder IS the code folder there), so no migration: the tablet's key file is
+  still found. Read-only: no folder is created. Proven offline on an
   old-core shim and an upstream shim with data_directory != homedir (code-folder key ignored).
 * `_redact` on set_stage, set_error (log, toast, screen, last_error), last_raw, the http error
   text, and the whole Diagnostics page: configured keys -> <key>, `sk-...` (incl. OpenAI's masked

@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.13.1 · a plugin for the Decent DE1app · by Blastize
+Version 0.13.2 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -96,8 +96,9 @@ and spends your money:
    you add makes the request a little larger, and it is billed to you.
 3. **The API key is stored in plaintext on the tablet**, either in a text file
    in the plugin's data folder or in the plugin's settings file (Tcl has no
-   key store; the app keeps its Visualizer password the same way). The key is
-   never written to the log, a toast or the Diagnostics page. A DE1 tablet is usually a
+   key store; the app keeps its Visualizer password the same way). The plugin
+   never writes the key to the log, a toast or the Diagnostics page, and it
+   redacts API error text in case a server echoes a key back. A DE1 tablet is usually a
    shared kitchen or café appliance. Treat the key accordingly, and use a key
    scoped to just this purpose if your provider supports it.
 
@@ -131,10 +132,13 @@ Two ways to supply it:
 
 The settings entry wins when both exist. Key files are gitignored and are
 never uploaded anywhere except to the provider you selected. Since 0.12.3
-every status, error and Diagnostics text is redacted before it is shown or
-logged: a configured key becomes `<key>`, and anything shaped like an API
-key (including the masked fragment OpenAI echoes back on a wrong key)
-becomes `sk-<redacted>`.
+the plugin's status line, its error messages (log, toast and screen), the
+stored API reply and the Diagnostics page are redacted before they are shown
+or logged, and since 0.13.2 the redaction runs before any text is shortened:
+a configured key becomes `<key>`, and anything shaped like an API key
+(`sk-` plus 12 or more key characters, including the masked fragment OpenAI
+echoes back on a wrong key) becomes `sk-<redacted>`. An empty key file shows
+as "File empty" in Settings.
 
 ## Install
 

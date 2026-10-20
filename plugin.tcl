@@ -33,8 +33,9 @@
 # console.anthropic.com). The key can be typed in the settings page or placed
 # in a file in the plugin's data folder, the folder the app keeps this
 # plugin's settings.tdb in (api_key_anthropic.txt / api_key_openai.txt; on
-# Android that is this folder). It is stored in plaintext and never logged:
-# log, toast and Diagnostics text is redacted first.
+# Android that is this folder). It is stored in plaintext. The plugin's
+# status and error texts and the Diagnostics page are redacted before they
+# are shown or logged, and the key itself is never logged.
 #
 # Network: HTTPS to api.anthropic.com or api.openai.com only, through a
 # private bsapi:// URL scheme with the app's certificate check (allcerts.pem)
@@ -51,7 +52,7 @@ set plugin_name "BeanScanner"
 namespace eval ::plugins::BeanScanner {
     variable author      "Blastize"
     variable contact     "https://github.com/Blastize/de1app-plugin-BeanScanner"
-    variable version     "0.13.1"
+    variable version     "0.13.2"
     variable name        "Bean Scanner"
     variable description "Photograph a bean bag, an AI vision model reads it, and the details go into DYE's next shot after you confirm. Requires DYE and an API key."
 
@@ -133,8 +134,9 @@ namespace eval ::plugins::BeanScanner {
     variable _settings_return_page ""
     variable dye_ready    0
 
-    # Directory this manifest lives in (used to load the implementation;
-    # never for user data such as the key file, see _data_dir).
+    # Directory this manifest lives in, used to load the implementation.
+    # The key file is resolved from the data root instead (_data_dir); on
+    # Android today both are this same folder.
     variable plugin_dir [file dirname [info script]]
 }
 

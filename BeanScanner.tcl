@@ -180,9 +180,10 @@ namespace eval ::plugins::BeanScanner {
     # v0.12.3 (de1app PR #374 review, point 4): the key file is user data, so
     # it is read from this plugin's data folder -- the folder the core keeps
     # its settings.tdb in (old core plugins.tcl:9-10 under homedir, upstream
-    # plugins.tcl:12-13 under data_directory) -- never from the code folder
-    # ([info script]). On Android both are the same folder, so an existing
-    # key file is still found. Read-only: never creates the folder.
+    # plugins.tcl:12-13 under data_directory) -- resolved from the data
+    # root, not from [info script]. On Android today both give the same
+    # folder (the plugin's own), so an existing key file is still found.
+    # Read-only: never creates the folder.
     proc _data_dir {} {
         if {[llength [info commands ::plugin_settings_file]]} {
             return [file dirname [::plugin_settings_file BeanScanner]]
@@ -220,18 +221,27 @@ namespace eval ::plugins::BeanScanner {
         return [_file_key $provider]
     }
 
+    # settings | file | file_empty (the file exists but holds no key or
+    # cannot be read: v0.13.2, it used to read as "file") | missing.
     proc api_key_source {} {
         set provider [_setting provider anthropic]
         if {[string trim [_setting api_key_$provider ""]] ne ""} { return "settings" }
-        if {[file exists [_key_file $provider]]} { return "file" }
+        if {[file exists [_key_file $provider]]} {
+            if {[_file_key $provider] ne ""} { return "file" }
+            return "file_empty"
+        }
         return "missing"
     }
 
-    # v0.12.3: every text that can reach the log, a toast or Diagnostics
-    # passes through here. Any configured key (typed or in a file, either
-    # provider) becomes <key>; anything shaped like an API key (sk-..., which
-    # also covers the masked fragment OpenAI echoes in a 401) becomes
-    # sk-<redacted>.
+    # v0.12.3: the plugin's status and error texts (set_stage, set_error),
+    # the stored API reply, the http error text, every _short excerpt and
+    # the Diagnostics page pass through here. Any configured key (typed or
+    # in a file, either provider) becomes <key>; anything shaped like an
+    # API key becomes sk-<redacted>: "sk-" and 12+ key characters, anywhere
+    # (v0.13.2: no word boundary, so "%3Ask-..." or "Xsk-..." is caught too;
+    # 12+ keeps words like "task-1234" or "risk-free" intact). That covers
+    # the masked fragment OpenAI echoes in a 401. Anthropic and OpenAI keys
+    # all start with "sk-".
     proc _redact {s} {
         set map {}
         foreach p {anthropic openai} {
@@ -240,7 +250,7 @@ namespace eval ::plugins::BeanScanner {
             }
         }
         if {[llength $map]} { set s [string map $map $s] }
-        regsub -all {\msk-[A-Za-z0-9_*.-]{4,}} $s {sk-<redacted>} s
+        regsub -all {sk-[A-Za-z0-9_*.-]{12,}} $s {sk-<redacted>} s
         return $s
     }
 
@@ -2305,7 +2315,10 @@ namespace eval ::plugins::BeanScanner {
         _handle_response $data
     }
 
+    # v0.13.2: redacts BEFORE it truncates. Cut first, a configured key
+    # split at the boundary no longer matched _redact's exact-match map.
     proc _short {s n} {
+        set s [_redact $s]
         set s [string map {"\n" " " "\r" " "} $s]
         if {[string length $s] > $n} { return "[string range $s 0 $n]..." }
         return $s
@@ -2712,8 +2725,9 @@ namespace eval ::dui::pages::BeanScanner_settings {
             [::plugins::BeanScanner::model_label [::plugins::BeanScanner::model_id]] }
         switch -- [::plugins::BeanScanner::api_key_source] {
             settings { set ks [translate "Set"] }
-            file     { set ks [translate "From file"] }
-            default  { set ks [translate "Missing"] }
+            file       { set ks [translate "From file"] }
+            file_empty { set ks [translate "File empty"] }
+            default    { set ks [translate "Missing"] }
         }
         catch { dui item config $page apikey_value -text $ks }
         catch { dui item config $page camera_value -text \
@@ -3355,8 +3369,9 @@ namespace eval ::dui::pages::BeanScanner_diagnostics {
         set kf [::plugins::BeanScanner::_key_file [::plugins::BeanScanner::_setting provider anthropic]]
         switch -- [::plugins::BeanScanner::api_key_source] {
             settings { lappend lines "API key: settings entry" }
-            file     { lappend lines "API key: file $kf" }
-            default  { lappend lines "API key: missing (no settings entry, no $kf)" }
+            file       { lappend lines "API key: file $kf" }
+            file_empty { lappend lines "API key: missing ($kf is empty or unreadable)" }
+            default    { lappend lines "API key: missing (no settings entry, no $kf)" }
         }
         lappend lines "DYE loaded: [::plugins::BeanScanner::_pick [::plugins::BeanScanner::dye_available] {yes} {NO - enable DYE in Extensions}]"
         lappend lines "Camera preference: [::plugins::BeanScanner::_setting camera_pref front]   Capture: [::plugins::BeanScanner::_setting capture_size 1600x1200]"

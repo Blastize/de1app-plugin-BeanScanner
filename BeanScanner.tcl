@@ -224,13 +224,13 @@ namespace eval ::plugins::BeanScanner {
         return $data
     }
 
-    # Trims the 30 characters of Tcl 8.6's default string-trim set (TIP 318,
-    # the same in every 8.6 patch level, 8.6.10 on the tablet included):
-    # ASCII space and controls, NUL, NEL, NBSP, U+1680, U+180E, U+2000-
-    # U+200B, U+2028/2029, U+202F, U+205F, U+2060, U+3000 and the BOM.
-    # Spelled out so the list is pinned and tested. v0.13.6: 0.13.5 listed
-    # only six of them, so a trailing narrow no-break space (U+202F) from a
-    # web page stayed in the key.
+    # Trims the 30 characters of Tcl 8.6's default string-trim set (TIP 318;
+    # this list was read off Tcl 8.6.18, the tablet's 8.6.10 was not checked
+    # separately): space, tab, newline, vertical tab, form feed, carriage
+    # return, NUL, NEL, NBSP, U+1680, U+180E, U+2000-U+200B, U+2028/2029,
+    # U+202F, U+205F, U+2060, U+3000 and the BOM. Spelled out so the list is
+    # pinned and tested. v0.13.6: 0.13.5 trimmed only 11 of them, so e.g. a
+    # trailing narrow no-break space (U+202F) from a web page stayed in the key.
     proc _trim_key {s} {
         set chars " \t\n\r\v\f"
         foreach cp {0x00 0x85 0xA0 0x1680 0x180E 0x2000 0x2001 0x2002 0x2003 0x2004

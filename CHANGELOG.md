@@ -5,14 +5,26 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.7 - 2026-10-21 - release for de1app PR #374: comment and changelog wording only - verify.sh PASS run 1, owner checks owed
+
+Base: v0.13.6 (b4be2d8). Docs-only, no behaviour change (a seventh review found nits only).
+* `_trim_key`'s comment: 0.13.5 trimmed 11 of the 30 characters (not "six"); the ASCII part is
+  space, tab, newline, vertical tab, form feed and carriage return; the 30-character list was
+  read off Tcl 8.6.18, not separately on the tablet's 8.6.10.
+* The 0.13.6 entry below said "fifth review"; it was the sixth.
+* Offline: all four harnesses unchanged and passing. Tablet: verify.sh PASS run 1 (2026-10-21).
+* Safety status: no write added or changed; no code path changed.
+
 ## v0.13.6 - 2026-10-21 - full key trim set, README example (review of 0.13.5) - verify.sh PASS run 1, owner checks owed
 
-Base: v0.13.5 (d7fb617). Bugfix, protocol lane; the two low items of a fifth review.
-* `_trim_key` trims all 30 characters of Tcl 8.6's default string-trim set (TIP 318: ASCII space
-  and controls, NUL, NEL, NBSP, U+1680, U+180E, U+2000-U+200B, U+2028/2029, U+202F, U+205F,
-  U+2060, U+3000, BOM), spelled out. 0.13.5 listed six, so e.g. a trailing narrow no-break space
-  copied from a web page stayed in the key. Its comment wrongly said the default set varies
-  between 8.6 patch levels; it doesn't.
+Base: v0.13.5 (d7fb617). Bugfix, protocol lane; the two low items of a sixth review
+(corrected in 0.13.7: this line first said "fifth").
+* `_trim_key` trims all 30 characters of Tcl 8.6's default string-trim set (TIP 318: space,
+  tab, newline, vertical tab, form feed, carriage return, NUL, NEL, NBSP, U+1680, U+180E,
+  U+2000-U+200B, U+2028/2029, U+202F, U+205F, U+2060, U+3000, BOM), spelled out. 0.13.5 trimmed
+  11 of them, so e.g. a trailing narrow no-break space copied from a web page stayed in the key.
+  Its comment said the default set varies between 8.6 patch levels; TIP 318 fixed it for 8.6
+  (the list was read off 8.6.18).
 * README: the over-redaction example is "Whisk-and-Kettle-Roasters" ("Whisk-and-Kettle" is too
   short to be blanked).
 * Offline: key/redaction 61 PASS, incl. `_trim_key` == Tcl's default trim for every BMP character

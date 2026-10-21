@@ -5,6 +5,21 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.6 - 2026-10-21 - full key trim set, README example (review of 0.13.5) - verify.sh PASS run 1, owner checks owed
+
+Base: v0.13.5 (d7fb617). Bugfix, protocol lane; the two low items of a fifth review.
+* `_trim_key` trims all 30 characters of Tcl 8.6's default string-trim set (TIP 318: ASCII space
+  and controls, NUL, NEL, NBSP, U+1680, U+180E, U+2000-U+200B, U+2028/2029, U+202F, U+205F,
+  U+2060, U+3000, BOM), spelled out. 0.13.5 listed six, so e.g. a trailing narrow no-break space
+  copied from a web page stayed in the key. Its comment wrongly said the default set varies
+  between 8.6 patch levels; it doesn't.
+* README: the over-redaction example is "Whisk-and-Kettle-Roasters" ("Whisk-and-Kettle" is too
+  short to be blanked).
+* Offline: key/redaction 61 PASS, incl. `_trim_key` == Tcl's default trim for every BMP character
+  (0.13.5 differs on 19); import 56, transport 174. Tablet: verify.sh PASS run 1 (2026-10-21 13:45;
+  Settings still "From file").
+* Safety status: no write added or changed.
+
 ## v0.13.5 - 2026-10-21 - two 0.13.4 regressions undone (review of 0.13.4) - verify.sh PASS run 1, owner checks owed
 
 Base: v0.13.4 (24732dd). Bugfix, protocol lane; two reviewers, both reproduced offline.

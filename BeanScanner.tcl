@@ -224,12 +224,20 @@ namespace eval ::plugins::BeanScanner {
         return $data
     }
 
-    # Whitespace, NUL, NEL, no-break space, zero-width space and a BOM at
-    # either end. Spelled out rather than left to string trim's default set,
-    # which differs between Tcl 8.6 patch levels (the tablet runs 8.6.10).
+    # Trims the 30 characters of Tcl 8.6's default string-trim set (TIP 318,
+    # the same in every 8.6 patch level, 8.6.10 on the tablet included):
+    # ASCII space and controls, NUL, NEL, NBSP, U+1680, U+180E, U+2000-
+    # U+200B, U+2028/2029, U+202F, U+205F, U+2060, U+3000 and the BOM.
+    # Spelled out so the list is pinned and tested. v0.13.6: 0.13.5 listed
+    # only six of them, so a trailing narrow no-break space (U+202F) from a
+    # web page stayed in the key.
     proc _trim_key {s} {
         set chars " \t\n\r\v\f"
-        foreach cp {0x00 0x85 0xA0 0x200B 0xFEFF} { append chars [format %c $cp] }
+        foreach cp {0x00 0x85 0xA0 0x1680 0x180E 0x2000 0x2001 0x2002 0x2003 0x2004
+                    0x2005 0x2006 0x2007 0x2008 0x2009 0x200A 0x200B 0x2028 0x2029
+                    0x202F 0x205F 0x2060 0x3000 0xFEFF} {
+            append chars [format %c $cp]
+        }
         return [string trim $s $chars]
     }
 

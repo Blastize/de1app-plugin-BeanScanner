@@ -5,6 +5,21 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.13.8 - 2026-10-22 - clearer Extensions description (release for de1app PR #374) - verify.sh PASS run 1
+
+Base: v0.13.7 (8982169). Polish, one text change approved by the owner; no behaviour change.
+* The description on the app's Extensions page now reads: "Photograph a bean bag; the photo goes
+  to Anthropic or OpenAI with your own API key, and the details fill DYE's next shot after you
+  confirm. Needs DYE." (it says where the photo goes and whose key pays).
+* Owner hand checks on 0.13.7 (2026-10-22): a real camera scan with the Anthropic key worked and
+  Diagnostics read "Unchanged by the last request: yes"; Use Latest Photo with a real photo
+  worked (photo shown, Send active, review page). OpenAI was not tried.
+* Tablet: verify.sh PASS run 1 (2026-10-22 00:17). Extensions page, Bean Scanner row tapped once:
+  the description wraps to exactly three lines and clears the Settings label (screenshot
+  out/BeanScanner_extensions_0.13.8.png); enabled plugins unchanged; app restarted afterwards
+  so the core's remembered row highlight can't turn a later single tap into a toggle.
+* Safety status: no write added or changed; no code path changed.
+
 ## v0.13.7 - 2026-10-21 - release for de1app PR #374: comment and changelog wording only - verify.sh PASS run 1, owner checks owed
 
 Base: v0.13.6 (b4be2d8). Docs-only, no behaviour change (a seventh review found nits only).

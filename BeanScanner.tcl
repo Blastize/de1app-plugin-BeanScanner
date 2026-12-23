@@ -28,7 +28,9 @@
 # Network: only api.anthropic.com or api.openai.com, through the private URL
 # scheme bsapi:// (see _api_socket): certificate chain checked against the
 # app's allcerts.pem, SNI per connection. The app's https handler and the tls
-# package defaults are never registered, changed or removed.
+# package defaults are never registered, changed or removed. Two requests
+# exist: the scan (POST, the photos) and, since v0.14.0, Anthropic's model
+# list (GET /v1/models, no user data); the key travels in a header.
 #
 
 package require http
@@ -59,7 +61,7 @@ namespace eval ::plugins::BeanScanner {
         variable settings
         foreach {k v} {
             provider            anthropic
-            model_anthropic     claude-opus-5-5
+            model_anthropic     auto
             model_openai        gpt-4o
             api_key_anthropic   {}
             api_key_openai      {}
@@ -125,19 +127,37 @@ namespace eval ::plugins::BeanScanner {
         if {$settings(model_anthropic) eq "claude-opus-5"} {
             set settings(model_anthropic) claude-opus-5-5
         }
+        # v0.14.0: a new install starts on "auto" (the newest Opus in the
+        # list fetched from Anthropic). A model that is already saved,
+        # claude-opus-5-5 included, is a choice and is kept as it is.
     }
 
     # v0.12.0: the models the settings page's Change button cycles through,
     # per provider. A saved model that is not in the list is shown as is
-    # and the next tap starts the list.
+    # and the next tap starts the list. v0.14.0: Anthropic's list is "auto"
+    # (the newest Opus) and then the models fetched from Anthropic
+    # (models_refresh); the three built-in ids only while nothing has been
+    # fetched yet.
     proc model_choices {provider} {
         if {$provider eq "openai"} { return {gpt-4o} }
-        return {claude-opus-5-5 claude-sonnet-5-5 claude-haiku-4-5-20251001}
+        set ids [list auto]
+        foreach e [_models_cached] { lappend ids [lindex $e 0] }
+        if {[llength $ids] == 1} {
+            lappend ids claude-opus-5-5 claude-sonnet-5-5 claude-haiku-4-5-20251001
+        }
+        return $ids
     }
 
     # A readable name for the Model row (short, so it fits one line beside
     # Change; the Provider row already says Anthropic); unknown ids as is.
+    # v0.14.0: a fetched model shows the API's display name without "Claude".
     proc model_label {id} {
+        # "Latest Opus": "Newest Opus" is a few pixels too wide for the row and
+        # wrapped onto a second line on the tablet.
+        if {$id eq "auto"} { return "Latest Opus" }
+        foreach e [_models_cached] {
+            if {[lindex $e 0] eq $id} { return [_model_short_name [lindex $e 1] $id] }
+        }
         switch -- $id {
             claude-opus-5-5           { return "Opus 5.5" }
             claude-sonnet-5-5         { return "Sonnet 5.5" }
@@ -145,6 +165,228 @@ namespace eval ::plugins::BeanScanner {
             gpt-4o                    { return "GPT-4o" }
         }
         return $id
+    }
+
+    # ------------------------------------------------------------------
+    #  Anthropic model list (v0.14.0)
+    #
+    #  GET /v1/models (platform.claude.com/docs/en/api/models/list, read
+    #  2026-12-23): {data:[{id, display_name, created_at, lifecycle, line,
+    #  capabilities:{image_input:{supported}}, ...}], has_more, ...}, the
+    #  most recently released model first. The list is cached in the
+    #  plugin's settings so the tablet works offline, and nothing here
+    #  blocks: a failed or slow fetch leaves the cached list in place.
+    # ------------------------------------------------------------------
+
+    # One level of a parsed JSON object, "" when the key is missing or the
+    # value above it is not an object (JSON null arrives as the word null).
+    proc _jget {d args} {
+        foreach k $args {
+            if {[catch { dict exists $d $k } ok] || !$ok} { return "" }
+            set d [dict get $d $k]
+        }
+        return $d
+    }
+
+    # The model line. The API's own field wins (its docs say not to infer
+    # the line from the id, and null means the model has no line); the id
+    # is read only when a reply has no such field at all.
+    proc _model_line {id line} {
+        if {$line eq "null"} { return "" }
+        if {$line ne ""} { return $line }
+        if {[regexp {^claude-([a-z]+)-[0-9]} $id -> word]} { return $word }
+        return ""
+    }
+
+    # {major minor} from an id such as claude-opus-5-10 or
+    # claude-haiku-4-5-20251001; a trailing date is not a minor version.
+    proc _model_version {id} {
+        set major 0
+        set minor 0
+        if {[regexp {^claude-[a-z]+-([0-9]+)(?:-([0-9]+))?} $id -> a b]} {
+            scan $a %d major
+            if {$b ne "" && [string length $b] < 4} { scan $b %d minor }
+        }
+        return [list $major $minor]
+    }
+
+    # created_at ("2026-09-21T00:00:00Z") as 14 sortable digits, "" when it
+    # is missing, unreadable or the epoch placeholder the API documents for
+    # an unknown release date.
+    proc _model_stamp {created} {
+        if {![regexp {^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt ]([0-9]{2}):([0-9]{2}):([0-9]{2})} \
+                $created -> y mo d h mi s]} { return "" }
+        if {$y < "2000"} { return "" }
+        return "$y$mo$d$h$mi$s"
+    }
+
+    # Newest first. By release date, then by the version in the id; when
+    # any entry has no usable date the version alone decides, so a model
+    # with an unknown date is not ranked as the oldest.
+    proc _models_sort {entries} {
+        set dated 1
+        foreach e $entries {
+            if {[_model_stamp [lindex $e 2]] eq ""} { set dated 0 }
+        }
+        set keyed [list]
+        foreach e $entries {
+            lassign [_model_version [lindex $e 0]] major minor
+            set ver [format %05d%05d $major $minor]
+            if {$dated} {
+                lappend keyed [list "[_model_stamp [lindex $e 2]]$ver" $e]
+            } else {
+                lappend keyed [list $ver $e]
+            }
+        }
+        set out [list]
+        foreach k [lsort -decreasing -index 0 $keyed] { lappend out [lindex $k 1] }
+        return $out
+    }
+
+    # The API's display name for the Model row: no "Claude " prefix, cut to
+    # what fits beside the Change button (11 characters; "Sonnet 5.6" takes
+    # 137 of the 164 px on the tablet); the id when there is no name.
+    proc _model_short_name {name id} {
+        set name [string trim [regsub -all {\s+} $name " "]]
+        regsub {^Claude } $name "" name
+        if {$name eq ""} { return $id }
+        if {[string length $name] > 11} { return "[string range $name 0 8]..." }
+        return $name
+    }
+
+    # A models-list reply -> the entries worth offering, each
+    # {id display_name created_at line}: Claude models that are active, take
+    # image input and belong to a current line, the newest two of each line.
+    # A missing lifecycle or capabilities field counts as usable, so a reply
+    # in an older shape still works. Raises an error on anything that is not
+    # a models list.
+    proc _models_from_json {raw} {
+        set d [::json::json2dict $raw]
+        if {[catch { dict exists $d data } ok] || !$ok} { error "no data list in the reply" }
+        set by_line [dict create]
+        foreach m [dict get $d data] {
+            set id [_jget $m id]
+            if {![regexp {^claude-[a-z0-9.-]{1,70}$} $id]} { continue }
+            set life [_jget $m lifecycle]
+            if {$life ne "" && $life ne "active"} { continue }
+            set img [_jget $m capabilities image_input supported]
+            if {$img ne "" && ![string is true -strict $img]} { continue }
+            set line [_model_line $id [_jget $m line]]
+            if {$line ni {opus sonnet haiku fable}} { continue }
+            set name [string range [_jget $m display_name] 0 39]
+            if {![regexp {^[A-Za-z0-9 ._()+-]*$} $name]} { set name "" }
+            dict lappend by_line $line [list $id $name [_jget $m created_at] $line]
+        }
+        set out [list]
+        foreach line {opus sonnet haiku fable} {
+            if {![dict exists $by_line $line]} { continue }
+            lappend out {*}[lrange [_models_sort [dict get $by_line $line]] 0 1]
+        }
+        return $out
+    }
+
+    # The cached list, {} when nothing usable is stored.
+    proc _models_cached {} {
+        variable settings
+        if {![info exists settings(models_anthropic)]} { return {} }
+        set v $settings(models_anthropic)
+        if {[catch { llength $v } n] || $n == 0} { return {} }
+        set out [list]
+        foreach e $v {
+            if {[catch { llength $e } m] || $m != 4} { continue }
+            if {![regexp {^claude-[a-z0-9.-]{1,70}$} [lindex $e 0]]} { continue }
+            lappend out $e
+        }
+        return $out
+    }
+
+    # What "auto" sends: the newest Opus in the cached list, and
+    # claude-opus-5-5 while there is no list.
+    proc _newest_opus {} {
+        set opus [list]
+        foreach e [_models_cached] {
+            if {[lindex $e 3] eq "opus"} { lappend opus $e }
+        }
+        if {![llength $opus]} { return claude-opus-5-5 }
+        return [lindex [_models_sort $opus] 0 0]
+    }
+
+    # Asks Anthropic for its model list unless the cached one is younger
+    # than max_age seconds. Same host, headers and bsapi:// socket as the
+    # scan request; the key travels in the x-api-key header only. Returns 1
+    # when a request went out. Called from page loads, never from preload.
+    proc models_refresh {{max_age 86400}} {
+        variable models_fetch
+        if {[_setting provider anthropic] ne "anthropic"} { return 0 }
+        if {$models_fetch(busy)} { return 0 }
+        set now [clock seconds]
+        set at [_setting_int models_anthropic_at 0]
+        if {[llength [_models_cached]] && $at <= $now && $now - $at < $max_age} { return 0 }
+        # One attempt a minute at most, also when it keeps failing.
+        if {$models_fetch(tried) <= $now && $now - $models_fetch(tried) < 60} { return 0 }
+        set key [api_key]
+        if {$key eq ""} { return 0 }
+        # Never fall back to an unchecked connection.
+        set ca [_ca_file]
+        if {$ca eq "" || ![file readable $ca]} { return 0 }
+        set models_fetch(tried) $now
+        # Idempotent; touches only urlTypes(bsapi).
+        ::http::register bsapi 443 ::plugins::BeanScanner::_api_socket
+        if {[catch {
+            ::http::geturl "bsapi://api.anthropic.com/v1/models?limit=100" \
+                -headers [list x-api-key $key anthropic-version "2023-06-01"] \
+                -timeout 20000 \
+                -command ::plugins::BeanScanner::_on_models_done
+        } err]} {
+            set models_fetch(status) "failed ([_short $err 120])"
+            catch { msg "BeanScanner: model list not refreshed: $models_fetch(status)" }
+            return 0
+        }
+        set models_fetch(busy) 1
+        return 1
+    }
+
+    proc _on_models_done {token} {
+        variable settings
+        variable models_fetch
+        set models_fetch(busy) 0
+        set status ""
+        set code 0
+        set data ""
+        set herr ""
+        # Everything is read before cleanup, as in _on_http_done.
+        catch { set status [::http::status $token] }
+        catch { set code   [::http::ncode $token] }
+        catch { set data   [::http::data $token] }
+        catch { set herr   [lindex [::http::error $token] 0] }
+        if {[llength [info commands ::http::registerError]] && [info exists ${token}(sock)]} {
+            ::http::registerError [set ${token}(sock)] {}
+        }
+        catch { ::http::cleanup $token }
+        if {$status ne "ok" || $code != 200} {
+            set models_fetch(status) "failed (status=$status code=$code)"
+            if {$herr ne ""} { set models_fetch(status) "failed ([_short $herr 120])" }
+            catch { msg "BeanScanner: model list not refreshed: $models_fetch(status)" }
+            return
+        }
+        if {[catch { set kept [_models_from_json $data] } err]} {
+            set models_fetch(status) "failed (unreadable reply)"
+            catch { msg "BeanScanner: model list not refreshed: unreadable reply: [_short $err 120]" }
+            return
+        }
+        if {![llength $kept]} {
+            set models_fetch(status) "failed (no usable model in the reply)"
+            catch { msg "BeanScanner: model list not refreshed: $models_fetch(status)" }
+            return
+        }
+        set settings(models_anthropic) $kept
+        set settings(models_anthropic_at) [clock seconds]
+        set models_fetch(status) "ok"
+        save_settings
+        catch { msg "BeanScanner: model list refreshed: [llength $kept] models, newest Opus [_newest_opus]" }
+        if {[_page_is_current BeanScanner_settings]} {
+            ::dui::pages::BeanScanner_settings::refresh BeanScanner_settings
+        }
     }
 
     proc _setting {key default} {
@@ -288,10 +530,21 @@ namespace eval ::plugins::BeanScanner {
         return $s
     }
 
-    proc model_id {} {
+    # The saved choice for the current provider; for Anthropic it can be
+    # "auto" (v0.14.0).
+    proc model_choice {} {
         set provider [_setting provider anthropic]
         if {$provider eq "openai"} { return [_setting model_openai gpt-4o] }
-        return [_setting model_anthropic claude-opus-5-5]
+        return [_setting model_anthropic auto]
+    }
+
+    # The model id that is sent: the choice, with "auto" resolved.
+    proc model_id {} {
+        set choice [model_choice]
+        if {$choice eq "auto" && [_setting provider anthropic] ne "openai"} {
+            return [_newest_opus]
+        }
+        return $choice
     }
 
     # ==================================================================
@@ -2803,6 +3056,9 @@ namespace eval ::dui::pages::BeanScanner_settings {
         return [::plugins::BeanScanner::_page_load "settings page" $page_to_show {
             ::plugins::BeanScanner::apply_defaults
             refresh $page_to_show
+            # v0.14.0: opening Settings brings the model list up to date
+            # (asynchronous; the row repaints when the reply arrives).
+            ::plugins::BeanScanner::models_refresh 600
         }]
     }
 
@@ -2821,7 +3077,7 @@ namespace eval ::dui::pages::BeanScanner_settings {
         set pname [::plugins::BeanScanner::_pick [expr {$p eq "openai"}] "OpenAI" "Anthropic"]
         catch { dui item config $page provider_value -text $pname }
         catch { dui item config $page model_value -text \
-            [::plugins::BeanScanner::model_label [::plugins::BeanScanner::model_id]] }
+            [::plugins::BeanScanner::model_label [::plugins::BeanScanner::model_choice]] }
         switch -- [::plugins::BeanScanner::api_key_source] {
             settings { set ks [translate "Set"] }
             file       { set ks [translate "From file"] }
@@ -2896,7 +3152,7 @@ namespace eval ::dui::pages::BeanScanner_settings {
         set p [::plugins::BeanScanner::_setting provider anthropic]
         if {$p ne "openai"} { set p anthropic }
         set values [::plugins::BeanScanner::model_choices $p]
-        set cur [::plugins::BeanScanner::model_id]
+        set cur [::plugins::BeanScanner::model_choice]
         set idx [lsearch -exact $values $cur]
         set ::plugins::BeanScanner::settings(model_$p) \
             [lindex $values [expr {($idx + 1) % [llength $values]}]]
@@ -3173,6 +3429,8 @@ namespace eval ::dui::pages::BeanScanner_capture {
             ::plugins::BeanScanner::clear_photos
             ::plugins::BeanScanner::set_stage idle [translate "Starting the camera..."]
             ::plugins::BeanScanner::_blank_preview
+            # v0.14.0: before a scan, refresh a model list older than a day.
+            ::plugins::BeanScanner::models_refresh
         }]
     }
 
@@ -3398,6 +3656,8 @@ namespace eval ::dui::pages::BeanScanner_import {
     proc load {page_to_hide page_to_show args} {
         return [::plugins::BeanScanner::_page_load "import page" $page_to_show {
             ::plugins::BeanScanner::_import_prepare $page_to_show
+            # v0.14.0: before a scan, refresh a model list older than a day.
+            ::plugins::BeanScanner::models_refresh
         }]
     }
 
@@ -3466,7 +3726,19 @@ namespace eval ::dui::pages::BeanScanner_diagnostics {
         upvar #0 ::plugins::BeanScanner::cam cam
         set lines [list]
         lappend lines "Version: $::plugins::BeanScanner::version"
-        lappend lines "Provider: [::plugins::BeanScanner::_setting provider anthropic]   Model: [::plugins::BeanScanner::model_id]"
+        set mline "Provider: [::plugins::BeanScanner::_setting provider anthropic]   Model: [::plugins::BeanScanner::model_id]"
+        if {[::plugins::BeanScanner::model_choice] eq "auto"} { append mline " (auto: latest Opus)" }
+        lappend lines $mline
+        # v0.14.0: where Anthropic's model list stands.
+        set nm [llength [::plugins::BeanScanner::_models_cached]]
+        if {$nm} {
+            set mline "Model list: $nm from Anthropic, fetched [::plugins::BeanScanner::_fmt_when [::plugins::BeanScanner::_setting_int models_anthropic_at 0]]"
+        } else {
+            set mline "Model list: built-in (nothing fetched from Anthropic yet)"
+        }
+        set mfs $::plugins::BeanScanner::models_fetch(status)
+        if {$mfs ne ""} { append mline "   Last fetch: $mfs" }
+        lappend lines $mline
         # v0.12.3: where the key comes from and the file path, never the key.
         set kf [::plugins::BeanScanner::_key_file [::plugins::BeanScanner::_setting provider anthropic]]
         switch -- [::plugins::BeanScanner::api_key_source] {

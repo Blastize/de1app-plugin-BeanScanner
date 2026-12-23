@@ -40,7 +40,9 @@
 # Network: HTTPS to api.anthropic.com or api.openai.com only, through a
 # private bsapi:// URL scheme with the app's certificate check (allcerts.pem)
 # and per-connection SNI. The app's https handler and tls defaults are never
-# registered, changed or removed.
+# registered, changed or removed. Besides the scan, the plugin asks Anthropic
+# for its list of models (GET /v1/models, no user data) so that new models can
+# be chosen, or followed automatically, without a plugin update.
 #
 # Install path:  de1plus/plugins/BeanScanner/
 #
@@ -52,7 +54,7 @@ set plugin_name "BeanScanner"
 namespace eval ::plugins::BeanScanner {
     variable author      "Blastize"
     variable contact     "https://github.com/Blastize/de1app-plugin-BeanScanner"
-    variable version     "0.13.8"
+    variable version     "0.14.0"
     variable name        "Bean Scanner"
     variable description "Photograph a bean bag; the photo goes to Anthropic or OpenAI with your own API key, and the details fill DYE's next shot after you confirm. Needs DYE."
 
@@ -62,7 +64,7 @@ namespace eval ::plugins::BeanScanner {
     variable settings
     foreach {__k __v} {
         provider            anthropic
-        model_anthropic     claude-opus-5-5
+        model_anthropic     auto
         model_openai        gpt-4o
         api_key_anthropic   {}
         api_key_openai      {}
@@ -134,6 +136,10 @@ namespace eval ::plugins::BeanScanner {
     variable https_before ""         ;# app https handler when the last request started
     variable https_check  ""         ;# yes/no: unchanged by the last request
     variable api_hosts    {api.anthropic.com api.openai.com}  ;# all bsapi:// may reach
+    # v0.14.0: Anthropic model-list fetch (runtime only; the list itself is
+    # cached in settings(models_anthropic) / settings(models_anthropic_at)).
+    variable models_fetch
+    array set models_fetch {busy 0 tried 0 status {}}
     variable _settings_return_page ""
     variable dye_ready    0
 

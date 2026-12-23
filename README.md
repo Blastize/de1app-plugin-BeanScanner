@@ -1,7 +1,7 @@
 # Bean Scanner
 
 **Photograph the coffee bag. Claude or GPT reads the label and fills DYE's next shot after you confirm.**
-Version 0.13.8 · a plugin for the Decent DE1app · by Blastize
+Version 0.14.0 · a plugin for the Decent DE1app · by Blastize
 
 ![The camera page: shutter circle, flash, flip camera, trash and Send](docs/camera.jpg)
 
@@ -9,7 +9,7 @@ Version 0.13.8 · a plugin for the Decent DE1app · by Blastize
 
 ![The settings page: scan buttons, AI provider and model, camera and capture size](docs/settings-page.png)
 
-**Settings.** Scan, reuse the latest photo (shown first, sent only when you tap Send) or reopen the last result. Choose Claude or GPT and the model (Change cycles Claude Opus 5.5, Sonnet 5.5 and Haiku 4.5), set your API key, pick the camera and capture size. Light and dark palette; every caption, label and value in both meets WCAG AA contrast. New in 0.11.0: text at its full design size, every button darkens the moment your finger lands, and the main action on a page (Scan Bean Bag, Accept) is green.
+**Settings.** Scan, reuse the latest photo (shown first, sent only when you tap Send) or reopen the last result. Choose Claude or GPT and the model (for Claude: "Latest Opus", which follows Anthropic's newest Opus by itself, or one of the current models from Anthropic's own list), set your API key, pick the camera and capture size. Light and dark palette; every caption, label and value in both meets WCAG AA contrast. New in 0.11.0: text at its full design size, every button darkens the moment your finger lands, and the main action on a page (Scan Bean Bag, Accept) is green.
 
 ## Recommended: the Lumen skin
 
@@ -165,7 +165,7 @@ Settings → App → Extensions.
 | Setting | What it does |
 |---|---|
 | Provider | Anthropic or OpenAI. Each keeps its own model name and key. |
-| Model | The model sent to the provider; Change cycles Claude Opus 5.5 (default), Sonnet 5.5 and Haiku 4.5. GPT uses gpt-4o. |
+| Model | The model sent to the provider. For Anthropic, Change cycles **Latest Opus** (auto, the default on a new install) and then the current Claude models that read images: the newest two each of Opus, Sonnet, Haiku and Fable, as Anthropic lists them. Latest Opus always sends the newest Opus in that list, so a new Opus is used without a plugin update; Diagnostics shows the exact model id. The list is fetched from Anthropic with your key when you open Settings or a scan page (at most every 10 minutes from Settings, once a day otherwise) and is kept on the tablet, so it works offline; until the first fetch the choices are Opus 5.5, Sonnet 5.5 and Haiku 4.5, and Latest Opus means Opus 5.5. **Updating from 0.13.x:** your saved model (Opus 5.5 unless you changed it) is kept; tap Change until the row reads Latest Opus to follow new models. If Anthropic refuses the newest model for your account (for example an organisation with zero data retention), pick a specific model instead. GPT uses gpt-4o. |
 | API key | Opens the key entry page for the selected provider. |
 | Camera | Front / Back / Auto. Front is the default (the tablet faces you). |
 | Capture size | 640x480 up to 2048x1536. Bigger reads small print better but uploads slower. |
@@ -262,6 +262,11 @@ Only DYE's next-shot definition, through DYE's own
   registers, changes or removes the app's https handler and never changes
   the tls package's defaults, so other plugins' https requests are not
   affected. If the certificate list is missing, nothing is sent.
+* Since 0.14.0 the plugin also asks Anthropic which models exist
+  (`GET /v1/models` on `api.anthropic.com`, same connection rules, your key
+  in a request header). That request carries no photo and no bean or shot
+  data. It is only made while Anthropic is the selected provider and a key
+  is set, and a failed request changes nothing.
 
 ## Tested on
 

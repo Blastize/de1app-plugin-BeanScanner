@@ -5,6 +5,30 @@ added or changed a write capability keep their full write-path text). The
 long pre-trim entries survive in the "Version archive/BeanScanner Archive"
 snapshot of each version.
 
+## v0.14.0 - 2026-12-23 - Anthropic model list from the API, "Latest Opus" (auto) - verify.sh PASS run 3
+
+Base: v0.13.8 (eac351e). Feature, protocol lane (new network call, new saved settings).
+* The Anthropic models behind Change come from Anthropic's models list (`GET /v1/models`, docs
+  read 2026-12-23), no longer a fixed list: active Claude models that take images, the newest
+  two each of Opus, Sonnet, Haiku and Fable, labelled with the API's display names. Until a
+  first fetch the old three (Opus 5.5, Sonnet 5.5, Haiku 4.5) are offered.
+* New choice "Latest Opus" (`model_anthropic auto`): a scan sends the newest Opus in the cached
+  list (release date, else the version in the id; `claude-opus-5-5` with no list). The
+  "Sending ... to <model>" line and Diagnostics show the resolved id.
+* New installs default to Latest Opus. A saved model is kept as it is, Opus 5.5 included: to
+  switch, tap Change in Settings until the Model row reads Latest Opus.
+* The fetch is asynchronous: settings page (list older than 10 min), camera / Use Latest Photo
+  page (older than a day). A failed or unreadable reply changes nothing. Cached in the plugin's
+  settings (`models_anthropic`, `models_anthropic_at`); no save in preload. OpenAI unchanged.
+* Offline: models_0.14.0_offline.tcl, 96 checks. Tablet: verify.sh PASS; the real fetch gave 8
+  models, newest Opus claude-opus-5-6; Change tapped round the list and back to the saved model
+  (screenshot out/BeanScanner_settings_auto_0.14.0.png). Three runs: 1 PASS, but its screenshot
+  showed "Newest Opus" wrapping, hence "Latest Opus"; 2 FAIL on a check of mine that needed a
+  fresh fetch on every run; 3 PASS with that check corrected. No real scan was run.
+* Safety status: no SDB or history access; the one data write is still DYE's next shot on
+  Accept. New: one network call, the GET to `api.anthropic.com` over the existing bsapi:// path
+  with the key in the x-api-key header, and two keys in the plugin's own settings.
+
 ## v0.13.8 - 2026-10-22 - clearer Extensions description (release for de1app PR #374) - verify.sh PASS run 1
 
 Base: v0.13.7 (8982169). Polish, one text change approved by the owner; no behaviour change.
